@@ -2073,7 +2073,23 @@ def reanudar_expediente(con, id_expediente, version):
 # --- Números GDE -----------------------------------------------------------
 
 CLAVES_GDE = ("expediente", "caratula", "factura", "sii", "oc_pdf", "remitos", "remito_equipo", "orden_remito_equipo",
-              "cv", "vale_hoja", "autorizacion", "constancia", "contabilizacion")
+              "cv", "vale_hoja", "autorizacion", "constancia", "contabilizacion", "aclaraciones")
+MAX_ACLARACIONES = 5
+
+
+def _aclaraciones(valor):
+    """Aclaraciones de la carga en GDE: hasta MAX_ACLARACIONES números IF o PV (las vacías no se guardan)."""
+    if valor is None:
+        return []
+    if not isinstance(valor, list):
+        raise ErrorValidacion("Las aclaraciones deben ser una lista de números GDE.")
+    numeros = [n for n in (_gde_valido(v) for v in valor) if n]
+    if len(numeros) > MAX_ACLARACIONES:
+        raise ErrorValidacion("Se pueden cargar hasta %d aclaraciones." % MAX_ACLARACIONES)
+    otras = [n for n in numeros if not n.startswith(("IF-", "PV-"))]
+    if otras:
+        raise ErrorValidacion("Las aclaraciones son IF o PV (revisá %s)." % otras[0])
+    return numeros
 
 
 def _gde_valido(valor):
@@ -2106,6 +2122,8 @@ def guardar_gde(con, id_expediente, version, gde):
             limpio[clave] = {str(numero): _gde_valido(g) for numero, g in valor.items() if _gde_valido(g)}
         elif clave == "orden_remito_equipo":
             limpio[clave] = None if valor in (None, "") else _entero(valor, "orden del remito del equipo", minimo=1)
+        elif clave == "aclaraciones":
+            limpio[clave] = _aclaraciones(valor)
         else:
             limpio[clave] = _gde_valido(valor)
     with db.transaccion(con):
@@ -2176,6 +2194,8 @@ def _gde_parcial(gde):
             limpio[clave] = {str(numero): _gde_valido(g) for numero, g in valor.items() if _gde_valido(g)}
         elif clave == "orden_remito_equipo":
             limpio[clave] = None if valor in (None, "") else _entero(valor, "orden del remito del equipo", minimo=1)
+        elif clave == "aclaraciones":
+            limpio[clave] = _aclaraciones(valor)
         else:
             limpio[clave] = _gde_valido(valor)
     return limpio

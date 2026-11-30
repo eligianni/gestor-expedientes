@@ -2538,6 +2538,7 @@ function abrirDialogoRemitos(indice) {
 }
 
 const MAX_REMITOS = 20;
+const MAX_ACLARACIONES = 5;
 const MESES_NOMBRE = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
   "noviembre", "diciembre"];
 
@@ -3550,7 +3551,6 @@ async function pintarPasoGde() {
   const referencias = Object.fromEntries((textos.referencias || []).map((x) => [x.clave, x.referencia]));
   const remitos = exp.datos.remitos.filter((x) => !x.es_equipo_comodato);
   const tarjetas = [
-    tarjetaGde("Carátula", null, entradaGde("gde-caratula", "N° GDE de la carátula", gde.caratula)),
     tarjetaGde("Factura", referencias.factura, entradaGde("gde-factura", "N° GDE", gde.factura)),
     tarjetaGde("Carga en SII", referencias.sii, entradaGde("gde-sii", "N° GDE", gde.sii)),
     tarjetaGde("PDF de la OC", null, entradaGde("gde-oc_pdf", "N° GDE (vacío = el de la OC)", gde.oc_pdf)),
@@ -3572,10 +3572,25 @@ async function pintarPasoGde() {
       el("div", {}, bloqueTexto("Constancia de recepción de comodato", textos.constancia_comodato.cuerpo, true),
         entradaGde("gde-constancia", "N° GDE", gde.constancia))));
   }
+  // Aclaraciones al final: hasta MAX_ACLARACIONES números IF o PV, una fila por aclaración.
+  const listaAclaraciones = el("div", { id: "gde-aclaraciones" });
+  const otraAclaracion = el("button", { type: "button", clase: "secundario", texto: "+ Otra aclaración" });
+  const agregarAclaracion = (valor) => {
+    const n = listaAclaraciones.children.length + 1;
+    listaAclaraciones.append(entradaGde("gde-aclaracion-" + n, "Aclaración " + n + " (IF o PV)", valor));
+    otraAclaracion.disabled = listaAclaraciones.children.length >= MAX_ACLARACIONES;
+  };
+  otraAclaracion.addEventListener("click", () => { agregarAclaracion(""); listaAclaraciones.lastElementChild.querySelector("input").focus(); });
+  const guardadas = gde.aclaraciones || [];
+  (guardadas.length ? guardadas : [""]).forEach(agregarAclaracion);
+  tarjetas.push(tarjetaGde("Aclaraciones", null, el("div", {},
+    el("p", { clase: "texto-suave", texto: "Si el expediente lleva aclaraciones, cargá su número (IF o PV). Hasta " + MAX_ACLARACIONES + "." }),
+    listaAclaraciones, el("div", { clase: "acciones" }, otraAclaracion))));
   const guardar = (e) => {
     e.preventDefault();
     const nuevo = {};
-    for (const clave of ["caratula", "factura", "sii", "oc_pdf", "remito_equipo", "vale_hoja", "constancia"]) {
+    nuevo.aclaraciones = [...listaAclaraciones.querySelectorAll("input")].map((i) => i.value.trim()).filter(Boolean);
+    for (const clave of ["factura", "sii", "oc_pdf", "remito_equipo", "vale_hoja", "constancia"]) {
       const campo = document.getElementById("gde-" + clave);
       if (campo) nuevo[clave] = campo.value.trim();
     }
