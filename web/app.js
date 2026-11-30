@@ -4037,11 +4037,19 @@ function volverAEntregas() {
   cargarEntregas();
 }
 
-/** Número corto de un IF para la tabla: «IF-2026-33334444-INSSJP-GESP#INSSJP» → «33334444» (el completo, al pasar el mouse). */
+/** Número GDE completo para la tabla, que se corta en dos renglones antes de «-INSSJP» para no ensanchar tanto. */
 function ifCorto(numero) {
   if (!numero) return el("span", { clase: "texto-suave", texto: "—" });
-  const partes = numero.split("-");
-  return el("span", { clase: "mono", title: numero, texto: partes.length > 2 ? partes[2] : numero });
+  const corte = numero.indexOf("-INSSJP");
+  if (corte < 0) return el("span", { clase: "mono numero-gde", texto: numero });
+  return el("span", { clase: "mono numero-gde", title: numero },
+    el("span", { texto: numero.slice(0, corte) }), el("span", { clase: "numero-gde-cola", texto: numero.slice(corte) }));
+}
+
+/** CV y autorización: el número si está firmado; si no, la etiqueta «A la firma» (enviado a firmar) o «—». */
+function celdaFirma(numero, aLaFirma) {
+  if (numero) return ifCorto(numero);
+  return aLaFirma ? el("span", { clase: "pastilla pastilla-violeta", texto: "A la firma" }) : ifCorto("");
 }
 
 const COLUMNAS_IF = [["factura", "IF factura"], ["sii", "IF SII"], ["remitos", "RM remitos"], ["cv", "IF CV"], ["vale_hoja", "IF vale / hoja"],
@@ -4166,7 +4174,9 @@ function tablaIfEntrega(entrega, abierta) {
         : clave === "aclaraciones"
           ? el("span", { clase: (gde.aclaraciones || []).length ? "numero" : "texto-suave", title: (gde.aclaraciones || []).join("\n"),
             texto: (gde.aclaraciones || []).length ? String(gde.aclaraciones.length) : "—" })
-          : ifCorto(gde[clave]))),
+          : clave === "cv" ? celdaFirma(gde.cv, (x.tramite || {}).cv_en_firma)
+            : clave === "autorizacion" ? celdaFirma(gde.autorizacion, x.estado === "EN_FIRMA")
+              : ifCorto(gde[clave]))),
       el("td", {}, el("span", { clase: "pastilla pastilla-" + (TONO_ESTADO[x.estado] || "neutra"), texto: ESTADOS_TEXTO[x.estado] || x.estado })),
       el("td", {}, celdaPase(x)),
       el("td", {}, botonLapiz("Cargar los IF del expediente " + x.id, () => { entEstado.editando = editando ? null : x.id; abrirEntrega(entEstado.abierta); }),
@@ -4221,6 +4231,9 @@ function pastillaFacturaSap(tramite) {
 }
 
 function tablaFacturaSap(entrega) {
+  const excel = el("div", { clase: "acciones" }, el("a", { clase: "boton secundario",
+    href: "/api/exportes/entrega.xlsx?id=" + entrega.id, download: "",
+    texto: "Descargar Excel (IF y datos para SAP)" }));
   const columnas = ["N°", "Proveedor", "Factura", "Importe $", "N° de documento SAP", "Estado", ""];
   const cuerpo = el("tbody", {});
   for (const x of entrega.expedientes) {
@@ -4268,9 +4281,9 @@ function tablaFacturaSap(entrega) {
         : avisoFalta(x.factura_sap_error || "Faltan datos para la factura en SAP."))));
     }
   }
-  return el("div", { clase: "tabla-desplazable" }, el("table", { clase: "tabla-tramitacion" },
+  return el("div", {}, excel, el("div", { clase: "tabla-desplazable" }, el("table", { clase: "tabla-tramitacion" },
     el("thead", {}, el("tr", {}, ...columnas.map((t) => el("th", { scope: "col", clase: t === "Proveedor" ? "izq" : null, texto: t })))),
-    cuerpo));
+    cuerpo)));
 }
 
 async function anularEntrega(entrega) {

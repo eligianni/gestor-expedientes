@@ -1,4 +1,4 @@
-"""Escritor .xlsx mínimo (zipfile + XML a mano): una hoja, título, encabezados en negrita y montos con formato."""
+"""Escritor .xlsx mínimo (zipfile + XML a mano): una o más hojas, título, encabezados en negrita y montos con formato."""
 import io
 import re
 import zipfile
@@ -12,8 +12,7 @@ _CONTENT_TYPES = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
 <Default Extension="xml" ContentType="application/xml"/>
 <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+%s<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
 </Types>"""
 
 _RELS = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -23,13 +22,12 @@ _RELS = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 
 _WORKBOOK = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-<sheets><sheet name="%s" sheetId="1" r:id="rId1"/></sheets>
+<sheets>%s</sheets>
 </workbook>"""
 
 _WORKBOOK_RELS = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
-<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+%s<Relationship Id="rIdEstilos" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
 </Relationships>"""
 
 # Estilos: 0 normal, 1 negrita (encabezados y título), 2 número #,##0.00 (montos).
@@ -112,16 +110,39 @@ def hoja_xml(titulo, encabezados, filas, columnas_moneda=()):
 
 
 def contenido_xlsx(nombre_hoja, titulo, encabezados, filas, columnas_moneda=()):
-    """Bytes del .xlsx."""
-    nombre = _RE_NOMBRE_HOJA.sub(" ", nombre_hoja or "Hoja1").strip()[:31] or "Hoja1"
+    """Bytes del .xlsx de una hoja."""
+    return contenido_xlsx_hojas([(nombre_hoja, titulo, encabezados, filas, columnas_moneda)])
+
+
+def _nombre_hoja(nombre, usados):
+    base = _RE_NOMBRE_HOJA.sub(" ", nombre or "Hoja").strip()[:31] or "Hoja"
+    nombre, n = base, 2
+    while nombre.lower() in usados:
+        nombre = "%s %d" % (base[:28], n)
+        n += 1
+    usados.add(nombre.lower())
+    return nombre
+
+
+def contenido_xlsx_hojas(hojas):
+    """Bytes del .xlsx con varias hojas (solapas): cada una (nombre, titulo, encabezados, filas, columnas_moneda)."""
+    usados = set()
+    nombres = [_nombre_hoja(h[0], usados) for h in hojas]
+    tipos = "".join('<Override PartName="/xl/worksheets/sheet%d.xml" ContentType="application/vnd.openxmlformats-officedocument.'
+                    'spreadsheetml.worksheet+xml"/>\n' % i for i in range(1, len(hojas) + 1))
+    hojas_libro = "".join('<sheet name="%s" sheetId="%d" r:id="rId%d"/>' % (escape(n, {'"': "&quot;"}), i, i)
+                          for i, n in enumerate(nombres, start=1))
+    relaciones = "".join('<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/'
+                         'worksheet" Target="worksheets/sheet%d.xml"/>\n' % (i, i) for i in range(1, len(hojas) + 1))
     salida = io.BytesIO()
     with zipfile.ZipFile(salida, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("[Content_Types].xml", _CONTENT_TYPES)
+        zf.writestr("[Content_Types].xml", _CONTENT_TYPES % tipos)
         zf.writestr("_rels/.rels", _RELS)
-        zf.writestr("xl/workbook.xml", _WORKBOOK % escape(nombre, {'"': "&quot;"}))
-        zf.writestr("xl/_rels/workbook.xml.rels", _WORKBOOK_RELS)
+        zf.writestr("xl/workbook.xml", _WORKBOOK % hojas_libro)
+        zf.writestr("xl/_rels/workbook.xml.rels", _WORKBOOK_RELS % relaciones)
         zf.writestr("xl/styles.xml", _STYLES)
-        zf.writestr("xl/worksheets/sheet1.xml", hoja_xml(titulo, list(encabezados), filas, columnas_moneda))
+        for i, (_, titulo, encabezados, filas, moneda) in enumerate(hojas, start=1):
+            zf.writestr("xl/worksheets/sheet%d.xml" % i, hoja_xml(titulo, list(encabezados), filas, moneda))
     return salida.getvalue()
 
 

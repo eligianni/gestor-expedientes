@@ -674,3 +674,5 @@ button.secundario.boton-peligro:hover { background: var(--error-fondo); color: v
 /* Tipo de documento de GDE al lado de cada número (FACTU · DOCFI, REMIT · RM, PROSA · IF, IFGRA · IF) */
 .tipo-gde { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: var(--primario-suave);
   color: var(--primario); font-family: Consolas, monospace; font-size: 12px; font-weight: 600; vertical-align: 1px; }
+.numero-gde { display: inline-flex; flex-direction: column; font-size: 12px; line-height: 1.35; white-space: nowrap; }
+.numero-gde-cola { color: var(--texto-suave); }
