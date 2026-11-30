@@ -672,3 +672,9 @@ button.secundario.boton-peligro:hover { background: var(--error-fondo); color: v
 .boton-quitar-fila { margin-left: 8px; }
 .entrada-media { width: 240px; }
 .fila-edicion .editor-fila, .fila-edicion .tabla-desplazable { position: sticky; left: 0; max-width: min(1100px, calc(100vw - 340px)); }
+
+/* Carpeta de la documentación del expediente */
+.carpeta-expediente { margin: 0 0 16px; }
+.carpeta-expediente .acciones { align-items: center; }
+.carpeta-form .campo { max-width: 720px; }
+.ruta-carpeta { overflow-wrap: anywhere; }

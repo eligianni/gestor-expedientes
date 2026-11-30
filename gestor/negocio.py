@@ -8,6 +8,7 @@ import json
 import re
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from pathlib import Path
 
 from gestor import controles, db, textos, util
 
@@ -2287,6 +2288,58 @@ def tramitar(con, id_expediente, version, accion, valores=None):
             "estado": estado, "datos": contenido, "actualizado": db.ahora_utc(),
         })
     return obtener_expediente(con, id_expediente)
+
+
+def guardar_carpeta(con, id_expediente, version, carpeta):
+    """Ruta de la carpeta con la documentación del expediente (`datos.carpeta`); vacía la borra."""
+    version = _version(version)
+    if carpeta is not None and not isinstance(carpeta, str):
+        raise ErrorValidacion("La carpeta debe ser una ruta.")
+    ruta = (carpeta or "").strip().strip('"').strip()  # «Copiar como ruta» de Windows la trae entre comillas
+    if len(ruta) > 500:
+        raise ErrorValidacion("La ruta de la carpeta es demasiado larga.")
+    with db.transaccion(con):
+        actual = _leer_expediente(con, id_expediente)
+        contenido = _datos_de(actual)
+        contenido["carpeta"] = ruta
+        contenido["historial"].append(_entrada_historial("CARPETA", actual["estado"]))
+        db.actualizar_con_version(con, "expediente", {"id": actual["id"]}, version, {
+            "datos": contenido, "actualizado": db.ahora_utc(),
+        })
+    return obtener_expediente(con, id_expediente)
+
+
+def carpeta_para_abrir(con, id_expediente):
+    """Ruta guardada del expediente, si existe como carpeta en esta PC (si no, avisa por qué no se puede abrir)."""
+    ruta = (obtener_expediente(con, id_expediente)["datos"].get("carpeta") or "").strip()
+    if not ruta:
+        raise ErrorNegocio("El expediente no tiene cargada la carpeta de la documentación.")
+    if not Path(ruta).is_dir():
+        raise ErrorNegocio("La carpeta %s no existe en esta PC (o no hay acceso a ella)." % ruta)
+    return ruta
+
+
+def pdfs_de_carpeta(con, id_expediente):
+    """PDF de la carpeta del expediente (y de sus subcarpetas directas), como rutas relativas, los más nuevos primero."""
+    raiz = Path(carpeta_para_abrir(con, id_expediente))
+    encontrados = []
+    for patron in ("*.pdf", "*/*.pdf"):
+        for archivo in raiz.glob(patron):
+            if archivo.is_file():
+                encontrados.append((archivo.stat().st_mtime, archivo.relative_to(raiz).as_posix()))
+    for patron in ("*.PDF", "*/*.PDF"):  # en Windows glob no distingue mayúsculas; en otros sistemas sí
+        for archivo in raiz.glob(patron):
+            nombre = archivo.relative_to(raiz).as_posix()
+            if archivo.is_file() and all(nombre != n for _, n in encontrados):
+                encontrados.append((archivo.stat().st_mtime, nombre))
+    return [nombre for _, nombre in sorted(encontrados, key=lambda x: (-x[0], x[1]))]
+
+
+def pdf_de_carpeta(con, id_expediente, nombre):
+    """Contenido de un PDF de la carpeta del expediente; solo uno de los que lista `pdfs_de_carpeta`."""
+    if nombre not in pdfs_de_carpeta(con, id_expediente):
+        raise ErrorNegocio("El archivo %s no está en la carpeta del expediente." % nombre)
+    return (Path(carpeta_para_abrir(con, id_expediente)) / nombre).read_bytes()
 
 
 def guardar_consumo_manual(con, id_expediente, version, cantidades):

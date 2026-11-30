@@ -1942,6 +1942,46 @@ function abrirDialogoAnular() {
   motivo.focus();
 }
 
+/** Carpeta de la documentación del expediente: la ruta, «Abrir carpeta» (en el explorador de esta PC) y el lápiz para cambiarla. */
+function pintarCarpeta(editando) {
+  const caja = document.getElementById("asistente-carpeta");
+  const exp = expEstado.exp;
+  caja.hidden = !exp || !exp.datos;
+  if (caja.hidden) { vaciar(caja); return; }
+  const ruta = exp.datos.carpeta || "";
+  if (!editando && !ruta) {
+    vaciar(caja, el("button", { type: "button", clase: "secundario", texto: "+ Carpeta de la documentación",
+      onclick: () => { pintarCarpeta(true); document.getElementById("carpeta-ruta").focus(); } }));
+    return;
+  }
+  if (editando) {
+    const campo = entrada(ruta, { id: "carpeta-ruta", clase: "mono", autocomplete: "off", spellcheck: "false",
+      placeholder: "Por ejemplo C:\\Users\\...\\Expedientes\\2026\\EFIA 08-26" });
+    vaciar(caja, el("form", { clase: "formulario carpeta-form", novalidate: true, onsubmit: async (e) => {
+      e.preventDefault();
+      limpiarAvisos();
+      estado.recargar = () => abrirExpediente(exp.id, expEstado.paso);
+      const actualizado = await api("PUT", "/api/expedientes/" + exp.id + "/carpeta", { version: exp.version, carpeta: campo.value });
+      if (!actualizado) return;
+      expEstado.exp = actualizado;
+      pintarEncabezadoAsistente();
+      mostrarAviso(actualizado.datos.carpeta ? "Carpeta guardada." : "Carpeta quitada.", "exito");
+    } },
+    campoFormulario("carpeta-ruta", "Carpeta de la documentación", campo,
+      "Copiá la ruta desde el explorador (clic derecho en la carpeta → «Copiar como ruta», o la barra de direcciones) y pegala acá."),
+    el("div", { clase: "acciones" }, el("button", { type: "submit", clase: "secundario", texto: "Guardar carpeta" }),
+      el("button", { type: "button", clase: "secundario", texto: "Cancelar", onclick: () => pintarCarpeta(false) }))));
+    return;
+  }
+  vaciar(caja, el("div", { clase: "acciones" },
+    el("button", { type: "button", texto: "Abrir carpeta", title: ruta, onclick: async () => {
+      limpiarAvisos();
+      if (await api("POST", "/api/expedientes/" + exp.id + "/carpeta/abrir", {})) mostrarAviso("Se abrió la carpeta en el explorador.", "exito");
+    } }),
+    el("span", { clase: "mono texto-suave ruta-carpeta", texto: ruta }),
+    botonLapiz("Cambiar la carpeta de la documentación", () => pintarCarpeta(true))));
+}
+
 function mostrarAsistente() {
   document.getElementById("expedientes-lista-bloque").hidden = true;
   document.getElementById("asistente").hidden = false;
@@ -1951,6 +1991,7 @@ function pintarEncabezadoAsistente() {
   const { exp, ficha } = expEstado;
   const titulo = document.getElementById("asistente-titulo");
   const resumen = document.getElementById("asistente-resumen");
+  pintarCarpeta();
   if (!exp) {
     document.getElementById("asistente-anular").hidden = true;
     titulo.textContent = "Nuevo expediente";
@@ -2650,6 +2691,12 @@ async function pintarPaso3() {
   });
   const archivoFactura = el("input", { type: "file", accept: "application/pdf,.pdf" });
   const archivoSii = el("input", { type: "file", accept: "application/pdf,.pdf" });
+  // Si el expediente tiene carpeta, sus PDF se eligen de una lista y se leen sin subirlos.
+  archivoFactura.carpeta = el("select", { id: "fac-pdf-carpeta" });
+  archivoSii.carpeta = el("select", { id: "sii-pdf-carpeta" });
+  const desdeCarpeta = el("div", { clase: "grilla-dialogo", hidden: true },
+    campoFormulario("fac-pdf-carpeta", "Factura (de la carpeta del expediente)", archivoFactura.carpeta),
+    campoFormulario("sii-pdf-carpeta", "Carga en el SII (de la carpeta del expediente)", archivoSii.carpeta));
   const tablaDatos = el("table", { clase: "tabla-comprobantes" },
     el("thead", {}, el("tr", {},
       el("th", { scope: "col", clase: "izq", texto: "Dato" }), el("th", { scope: "col", texto: "Factura" }),
@@ -2663,6 +2710,7 @@ async function pintarPaso3() {
       el("h4", { id: "comprobantes-pdf-titulo", texto: "Cargar desde los PDF" }),
       el("p", { clase: "texto-suave", texto: "Subí el PDF de la factura y el de su carga en el SII: se completan los datos y se controlan "
         + "enseguida contra el expediente. Podés subir uno solo; lo que no se encuentre lo completás a mano en la tabla." }),
+      desdeCarpeta,
       el("div", { clase: "grilla-dialogo" },
         campoFormulario("fac-pdf", "PDF de la factura", archivoFactura, "El PDF digital del proveedor (no un escaneo)."),
         campoFormulario("sii-pdf", "PDF de la carga en el SII", archivoSii, "La constancia «Factura de Proveedor» del SII.")),
@@ -2690,6 +2738,7 @@ async function pintarPaso3() {
   if (factura.numero || Object.entries(siiGuardado).some(([k, v]) => k !== "faltantes" && v)) revisarComprobantes(true);
   else vaciar(document.getElementById("comprobantes-resumen"),
     el("span", { clase: "texto-suave", texto: "Subí los PDF o completá la factura para controlarla." }));
+  cargarPdfsDeCarpeta(archivoFactura, archivoSii, desdeCarpeta);
 }
 
 /** Completa las columnas SII / Debe ser y marca en cada fila si coincide. */
@@ -2739,14 +2788,42 @@ function facturaDelFormulario() {
 }
 
 /** Lee los PDF elegidos (factura y/o SII), completa la tabla y controla enseguida. */
+/** Lo elegido para leer: el PDF subido o, si no, el elegido de la carpeta del expediente (FormData o null). */
+function pdfElegido(control) {
+  const datos = new FormData();
+  if (control.files[0]) {
+    datos.append("archivo", control.files[0], control.files[0].name);
+    return datos;
+  }
+  if (control.carpeta && control.carpeta.value) {
+    datos.append("expediente", String(expEstado.exp.id));
+    datos.append("archivo_carpeta", control.carpeta.value);
+    return datos;
+  }
+  return null;
+}
+
+/** Llena las listas de PDF de la carpeta del expediente (si tiene), con el que parece de cada tipo ya elegido. */
+async function cargarPdfsDeCarpeta(archivoFactura, archivoSii, bloque) {
+  if (!expEstado.exp.datos.carpeta) return;
+  const respuesta = await api("GET", "/api/expedientes/" + expEstado.exp.id + "/carpeta/pdfs");
+  if (!respuesta) { limpiarAvisos(); return; }  // la carpeta no está en esta PC: queda la subida de siempre
+  const opciones = (sugerido) => [el("option", { value: "", texto: respuesta.archivos.length ? "— Elegí un PDF —" : "(no hay PDF en la carpeta)" }),
+    ...respuesta.archivos.map((n) => el("option", { value: n, texto: n, selected: sugerido === n }))];
+  const buscar = (re) => respuesta.archivos.find((n) => re.test(n)) || "";
+  vaciar(archivoFactura.carpeta, ...opciones(buscar(/fc|factura/i)));
+  vaciar(archivoSii.carpeta, ...opciones(buscar(/sii/i)));
+  bloque.hidden = false;
+}
+
 async function leerComprobantesPdf(archivoFactura, archivoSii) {
   limpiarAvisos();
-  if (!archivoFactura.files[0] && !archivoSii.files[0]) { mostrarAviso("Elegí el PDF de la factura, el del SII o los dos.", "error"); return; }
+  const pdfFactura = pdfElegido(archivoFactura);
+  const pdfSii = pdfElegido(archivoSii);
+  if (!pdfFactura && !pdfSii) { mostrarAviso("Elegí el PDF de la factura, el del SII o los dos.", "error"); return; }
   const notas = [];
-  if (archivoFactura.files[0]) {
-    const datos = new FormData();
-    datos.append("archivo", archivoFactura.files[0], archivoFactura.files[0].name);
-    const respuesta = await api("POST", "/api/comprobantes/factura-pdf", datos);
+  if (pdfFactura) {
+    const respuesta = await api("POST", "/api/comprobantes/factura-pdf", pdfFactura);
     if (!respuesta) return;
     const leido = respuesta.leido;
     expEstado.facturaPdf = leido;
@@ -2758,10 +2835,8 @@ async function leerComprobantesPdf(archivoFactura, archivoSii) {
     if (leido.faltantes.length) notas.push("No se encontró en la factura: " + leido.faltantes.join(", ") + ". Completalo a mano.");
     notas.push(...leido.avisos);
   }
-  if (archivoSii.files[0]) {
-    const datos = new FormData();
-    datos.append("archivo", archivoSii.files[0], archivoSii.files[0].name);
-    const respuesta = await api("POST", "/api/comprobantes/sii-pdf", datos);
+  if (pdfSii) {
+    const respuesta = await api("POST", "/api/comprobantes/sii-pdf", pdfSii);
     if (!respuesta) return;
     usarSii(respuesta.sii, notas);
   }

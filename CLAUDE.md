@@ -247,6 +247,13 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   `<clave>_error`). Correctivo, eventual y centralizada siguen con su asistente. La entrega acepta FIRMADO o COMPLETO
   (`ESTADOS_PARA_ENTREGA`) y se envía cuando todos tienen el pase. Los parámetros nuevos se siembran con
   `negocio.PARAMETROS_POR_DEFECTO` al arrancar (no se toca `config.json`).
+- Carpeta de la documentación: `datos.carpeta` del expediente (`negocio.guardar_carpeta`, `PUT .../carpeta`; saca las
+  comillas de «Copiar como ruta»). «Abrir carpeta» → `POST .../carpeta/abrir`: `negocio.carpeta_para_abrir` (422 si no
+  existe en esta PC) y `server.abrir_en_explorador` (`os.startfile` en Windows). Va arriba del asistente (`pintarCarpeta`).
+  En el paso de factura y SII, si hay carpeta, dos listas con sus PDF (`GET .../carpeta/pdfs` → `negocio.pdfs_de_carpeta`,
+  carpeta y subcarpetas directas; preelige «fc/factura» y «sii» por el nombre): el elegido se lee sin subirlo
+  (multipart con `expediente` + `archivo_carpeta` en las mismas rutas `/api/comprobantes/*-pdf`, `negocio.pdf_de_carpeta`
+  solo acepta archivos de esa lista). El navegador no deja abrir «Elegir archivo» en una carpeta dada.
 - Los expedientes no se borran: «Anular expediente» (arriba del asistente, `abrirDialogoAnular`) pide un motivo y llama a
   `POST /api/expedientes/<id>/anular`; queda ANULADO y deja de contar para consumo y controles.
 - Consumo a mano: meses ya facturados sin remitos → `datos.consumo_manual` del expediente
