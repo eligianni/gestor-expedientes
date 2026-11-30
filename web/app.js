@@ -3131,7 +3131,7 @@ async function pintarPaso5() {
 
 const RE_GDE = /^(EX|IF|PV|RM|DOCFI|NO|ME|PROSA|IFGRA|ITFCO)-\d{4}-\d{6,9}-( -)?INSSJP-[A-Z0-9]+#INSSJP$/;
 const CAMPOS_GDE = [
-  ["expediente", "Expediente (EX)"], ["caratula", "Carátula"], ["factura", "Factura"], ["sii", "Carga en SII"],
+  ["expediente", "Expediente (EX)"], ["factura", "Factura"], ["sii", "Carga en SII"],
   ["oc_pdf", "PDF de la OC (vacío = el de la OC)"], ["remito_equipo", "Remito del equipo en comodato"], ["cv", "Certificado de validación"],
   ["vale_hoja", "Vale / hoja de entrada"], ["autorizacion", "Autorización de pago"], ["constancia", "Constancia de comodato"],
   ["contabilizacion", "Constancia de contabilización"],
@@ -3171,13 +3171,17 @@ function pintarPaso6() {
   const orden = campoFormulario("gde-orden", "Orden del remito del equipo en el expediente",
     entrada(gde.orden_remito_equipo ?? "", { type: "number", min: "1", inputmode: "numeric", clase: "entrada-corta" }));
   const remitosGde = remitos.map((r, i) => entradaGde("gde-remito-" + i, "Remito " + r.numero, (gde.remitos || {})[r.numero]));
+  const aclaracionesClasico = editorAclaraciones("gde-aclaracion", gde.aclaraciones);
+  expEstado.leerAclaraciones = aclaracionesClasico.leer;
   vaciar(contenedor,
     el("h3", { texto: "6. Números de GDE" }),
     el("form", { clase: "formulario", novalidate: true, onsubmit: guardarGde },
-      ...campos.slice(0, 5),
+      ...campos.slice(0, 4),
       remitosGde.length ? el("h4", { texto: "Remitos" }) : null,
       ...remitosGde,
-      ...campos.slice(5),
+      ...campos.slice(4),
+      el("h4", { texto: "Aclaraciones" }),
+      aclaracionesClasico.nodo,
       orden,
       el("div", { clase: "acciones" },
         el("button", { type: "submit", texto: "Guardar números GDE" }),
@@ -3190,6 +3194,8 @@ async function guardarGde(evento) {
   const exp = expEstado.exp;
   const gde = {};
   for (const [clave] of CAMPOS_GDE) gde[clave] = document.getElementById("gde-" + clave).value.trim();
+  gde.caratula = (exp.datos.gde || {}).caratula || "";  // ya no se pide: se conserva el que hubiera (migrados)
+  gde.aclaraciones = expEstado.leerAclaraciones ? expEstado.leerAclaraciones() : [];
   gde.remitos = {};
   exp.datos.remitos.filter((r) => !r.es_equipo_comodato).forEach((r, i) => {
     const valor = document.getElementById("gde-remito-" + i).value.trim();
@@ -3528,6 +3534,26 @@ async function pintarPasoCaratulacion() {
   vaciar(contenedor, ...partes);
 }
 
+/** Aclaraciones de la carga en GDE: hasta MAX_ACLARACIONES números IF o PV, una fila cada una, con «+ Otra aclaración».
+ * Devuelve { nodo, leer } (leer → la lista sin las vacías). Se usa en el trámite, en la entrega y en el asistente clásico. */
+function editorAclaraciones(idBase, guardadas) {
+  const lista = el("div", { clase: "lista-aclaraciones" });
+  const otra = el("button", { type: "button", clase: "secundario", texto: "+ Otra aclaración" });
+  const agregar = (valor) => {
+    const n = lista.children.length + 1;
+    lista.append(entradaGde(idBase + "-" + n, "Aclaración " + n + " (IF o PV)", valor));
+    otra.disabled = lista.children.length >= MAX_ACLARACIONES;
+  };
+  otra.addEventListener("click", () => { agregar(""); lista.lastElementChild.querySelector("input").focus(); });
+  ((guardadas || []).length ? guardadas : [""]).forEach(agregar);
+  return {
+    nodo: el("div", { clase: "aclaraciones" },
+      el("p", { clase: "texto-suave", texto: "Si el expediente lleva aclaraciones, cargá su número (IF o PV). Hasta " + MAX_ACLARACIONES + "." }),
+      lista, el("div", { clase: "acciones" }, otra)),
+    leer: () => [...lista.querySelectorAll("input")].map((i) => i.value.trim()).filter(Boolean),
+  };
+}
+
 // Documentos de la carga en GDE (la autorización y la constancia de contabilización van en sus propios pasos).
 const GDE_DE_REFERENCIA = { factura: "factura", sii: "sii", remito_equipo: "remito_equipo", vale_hoja: "vale_hoja" };
 
@@ -3572,24 +3598,12 @@ async function pintarPasoGde() {
       el("div", {}, bloqueTexto("Constancia de recepción de comodato", textos.constancia_comodato.cuerpo, true),
         entradaGde("gde-constancia", "N° GDE", gde.constancia))));
   }
-  // Aclaraciones al final: hasta MAX_ACLARACIONES números IF o PV, una fila por aclaración.
-  const listaAclaraciones = el("div", { id: "gde-aclaraciones" });
-  const otraAclaracion = el("button", { type: "button", clase: "secundario", texto: "+ Otra aclaración" });
-  const agregarAclaracion = (valor) => {
-    const n = listaAclaraciones.children.length + 1;
-    listaAclaraciones.append(entradaGde("gde-aclaracion-" + n, "Aclaración " + n + " (IF o PV)", valor));
-    otraAclaracion.disabled = listaAclaraciones.children.length >= MAX_ACLARACIONES;
-  };
-  otraAclaracion.addEventListener("click", () => { agregarAclaracion(""); listaAclaraciones.lastElementChild.querySelector("input").focus(); });
-  const guardadas = gde.aclaraciones || [];
-  (guardadas.length ? guardadas : [""]).forEach(agregarAclaracion);
-  tarjetas.push(tarjetaGde("Aclaraciones", null, el("div", {},
-    el("p", { clase: "texto-suave", texto: "Si el expediente lleva aclaraciones, cargá su número (IF o PV). Hasta " + MAX_ACLARACIONES + "." }),
-    listaAclaraciones, el("div", { clase: "acciones" }, otraAclaracion))));
+  const aclaraciones = editorAclaraciones("gde-aclaracion", gde.aclaraciones);
+  tarjetas.push(tarjetaGde("Aclaraciones", null, aclaraciones.nodo));
   const guardar = (e) => {
     e.preventDefault();
     const nuevo = {};
-    nuevo.aclaraciones = [...listaAclaraciones.querySelectorAll("input")].map((i) => i.value.trim()).filter(Boolean);
+    nuevo.aclaraciones = aclaraciones.leer();
     for (const clave of ["factura", "sii", "oc_pdf", "remito_equipo", "vale_hoja", "constancia"]) {
       const campo = document.getElementById("gde-" + clave);
       if (campo) nuevo[clave] = campo.value.trim();
@@ -4008,7 +4022,7 @@ function ifCorto(numero) {
 }
 
 const COLUMNAS_IF = [["factura", "IF factura"], ["sii", "IF SII"], ["remitos", "IF remitos"], ["cv", "IF CV"], ["vale_hoja", "IF vale / hoja"],
-  ["autorizacion", "IF autoriz."], ["contabilizacion", "IF contab."]];
+  ["autorizacion", "IF autoriz."], ["contabilizacion", "IF contab."], ["aclaraciones", "Aclar."]];
 const NOMBRES_IF = { factura: "factura", sii: "carga en SII", remitos: "remitos", remito_equipo: "remito del equipo",
   cv: "certificado de validación", vale_hoja: "vale / hoja de entrada", autorizacion: "autorización de pago",
   contabilizacion: "constancia de contabilización" };
@@ -4124,7 +4138,10 @@ function tablaIfEntrega(entrega, abierta) {
       el("td", {}, ifCorto(gde.expediente)),
       ...COLUMNAS_IF.map(([clave]) => el("td", {}, clave === "remitos"
         ? el("span", { clase: remitosIf === x.remitos.length ? "" : "texto-suave", texto: remitosIf + " / " + x.remitos.length })
-        : ifCorto(gde[clave]))),
+        : clave === "aclaraciones"
+          ? el("span", { clase: (gde.aclaraciones || []).length ? "numero" : "texto-suave", title: (gde.aclaraciones || []).join("\n"),
+            texto: (gde.aclaraciones || []).length ? String(gde.aclaraciones.length) : "—" })
+          : ifCorto(gde[clave]))),
       el("td", {}, el("span", { clase: "pastilla pastilla-" + (TONO_ESTADO[x.estado] || "neutra"), texto: ESTADOS_TEXTO[x.estado] || x.estado })),
       el("td", {}, celdaPase(x)),
       el("td", {}, botonLapiz("Cargar los IF del expediente " + x.id, () => { entEstado.editando = editando ? null : x.id; abrirEntrega(entEstado.abierta); }),
@@ -4152,6 +4169,7 @@ function editorIf(x) {
     entradaGde(id("autorizacion"), "Autorización de pago", gde.autorizacion),
     entradaGde(id("contabilizacion"), "Constancia de contabilización", gde.contabilizacion),
   ];
+  const aclaraciones = editorAclaraciones(id("aclaracion"), gde.aclaraciones);
   return el("form", { clase: "formulario editor-fila", novalidate: true, onsubmit: (e) => {
     e.preventDefault();
     const valor = (clave) => (document.getElementById(id(clave)) || { value: "" }).value.trim();
@@ -4160,11 +4178,13 @@ function editorIf(x) {
     if (x.remito_equipo) nuevo.remito_equipo = valor("remito_equipo");
     nuevo.remitos = {};
     x.remitos.forEach((n, i) => { const v = valor("remito-" + i); if (v) nuevo.remitos[n] = v; });
+    nuevo.aclaraciones = aclaraciones.leer();
     tramitarDesdeEntrega(x, "gde_fila", { gde: nuevo }, "IF del expediente " + x.id + " guardados.");
   } },
   el("p", { clase: "texto-suave", texto: "Expediente " + x.id + " · " + (x.razon_social || "") + " · EX " + ((x.gde || {}).expediente || "—")
     + ". Con el N° de la autorización firmada queda «Firmado»." }),
   el("div", { clase: "grilla-if" }, ...campos),
+  el("h4", { texto: "Aclaraciones" }), aclaraciones.nodo,
   el("div", { clase: "acciones" }, el("button", { type: "submit", texto: "Guardar" }),
     el("button", { type: "button", clase: "secundario", texto: "Cancelar", onclick: () => { entEstado.editando = null; abrirEntrega(entEstado.abierta); } })));
 }

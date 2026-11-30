@@ -256,7 +256,8 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   solo acepta archivos de esa lista). El navegador no deja abrir «Elegir archivo» en una carpeta dada.
 - Carga en GDE (paso 7 del trámite): sin carátula (su número lo pone GDE al crear el expediente; el EX va en la
   caratulación). Al final, «Aclaraciones»: hasta `negocio.MAX_ACLARACIONES` (5) números IF o PV en `gde.aclaraciones`
-  (lista; `negocio._aclaraciones`).
+  (lista; `negocio._aclaraciones`). Igual en el editor de la fila de la entrega (columna «Aclar.») y en el paso
+  «Documentos» del asistente clásico (que conserva la carátula guardada); el editor es `editorAclaraciones` en `app.js`.
 - Los expedientes no se borran: «Anular expediente» (arriba del asistente, `abrirDialogoAnular`) pide un motivo y llama a
   `POST /api/expedientes/<id>/anular`; queda ANULADO y deja de contar para consumo y controles.
 - Consumo a mano: meses ya facturados sin remitos → `datos.consumo_manual` del expediente
