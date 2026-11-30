@@ -41,7 +41,7 @@ def _fila_numeracion(con, id_expediente):
     sii = datos.get("sii") or {}
     gde = datos.get("gde") or {}
     gde_remitos = gde.get("remitos") or {}
-    rm = [gde_remitos[n] for n in comunes if gde_remitos.get(n)]
+    rm = list(dict.fromkeys(gde_remitos[n] for n in comunes if gde_remitos.get(n)))  # todos los remitos van en un solo RM
     if gde.get("remito_equipo"):
         rm.append(gde["remito_equipo"])
     sap = _textos_sap(con, exp["id"]) or {}

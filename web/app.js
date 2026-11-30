@@ -3170,7 +3170,8 @@ function pintarPaso6() {
   const campos = CAMPOS_GDE.map(([clave, etiqueta]) => entradaGde("gde-" + clave, etiqueta, gde[clave]));
   const orden = campoFormulario("gde-orden", "Orden del remito del equipo en el expediente",
     entrada(gde.orden_remito_equipo ?? "", { type: "number", min: "1", inputmode: "numeric", clase: "entrada-corta" }));
-  const remitosGde = remitos.map((r, i) => entradaGde("gde-remito-" + i, "Remito " + r.numero, (gde.remitos || {})[r.numero]));
+  const remitosGde = remitos.length ? [entradaGde("gde-remitos", "Remitos (RM, uno para todos: " + remitos.map((r) => r.numero).join(", ") + ")",
+    rmDeRemitos(gde, remitos.map((r) => r.numero)))] : [];
   const aclaracionesClasico = editorAclaraciones("gde-aclaracion", gde.aclaraciones);
   expEstado.leerAclaraciones = aclaracionesClasico.leer;
   vaciar(contenedor,
@@ -3196,11 +3197,8 @@ async function guardarGde(evento) {
   for (const [clave] of CAMPOS_GDE) gde[clave] = document.getElementById("gde-" + clave).value.trim();
   gde.caratula = (exp.datos.gde || {}).caratula || "";  // ya no se pide: se conserva el que hubiera (migrados)
   gde.aclaraciones = expEstado.leerAclaraciones ? expEstado.leerAclaraciones() : [];
-  gde.remitos = {};
-  exp.datos.remitos.filter((r) => !r.es_equipo_comodato).forEach((r, i) => {
-    const valor = document.getElementById("gde-remito-" + i).value.trim();
-    if (valor) gde.remitos[r.numero] = valor;
-  });
+  const campoRm = document.getElementById("gde-remitos");
+  gde.remitos = remitosConRm(exp.datos.remitos.filter((r) => !r.es_equipo_comodato).map((r) => r.numero), campoRm ? campoRm.value.trim() : "");
   gde.orden_remito_equipo = document.getElementById("gde-orden").value.trim() || null;
   estado.recargar = () => abrirExpediente(exp.id, 6);
   const actualizado = await api("PUT", "/api/expedientes/" + exp.id + "/gde", { version: exp.version, gde });
@@ -3534,6 +3532,17 @@ async function pintarPasoCaratulacion() {
   vaciar(contenedor, ...partes);
 }
 
+/** Los remitos del expediente van todos en un solo documento de GDE (un RM): el número que tienen (el primero cargado). */
+function rmDeRemitos(gde, numeros) {
+  const porRemito = (gde || {}).remitos || {};
+  return numeros.map((n) => porRemito[n]).find(Boolean) || "";
+}
+
+/** El RM de los remitos guardado para cada uno (así lo leen el pase, la NUMERACIÓN y lo ya migrado). */
+function remitosConRm(numeros, rm) {
+  return rm ? Object.fromEntries(numeros.map((n) => [n, rm])) : {};
+}
+
 /** Aclaraciones de la carga en GDE: hasta MAX_ACLARACIONES números IF o PV, una fila cada una, con «+ Otra aclaración».
  * Devuelve { nodo, leer } (leer → la lista sin las vacías). Se usa en el trámite, en la entrega y en el asistente clásico. */
 function editorAclaraciones(idBase, guardadas) {
@@ -3580,8 +3589,9 @@ async function pintarPasoGde() {
     tarjetaGde("Factura", referencias.factura, entradaGde("gde-factura", "N° GDE", gde.factura)),
     tarjetaGde("Carga en SII", referencias.sii, entradaGde("gde-sii", "N° GDE", gde.sii)),
     tarjetaGde("PDF de la OC", null, entradaGde("gde-oc_pdf", "N° GDE (vacío = el de la OC)", gde.oc_pdf)),
-    tarjetaGde(remitos.length > 1 ? "Remitos" : "Remito", referencias.remitos,
-      el("div", {}, ...remitos.map((x, i) => entradaGde("gde-remito-" + i, "N° GDE del remito " + x.numero, (gde.remitos || {})[x.numero])))),
+    tarjetaGde(remitos.length > 1 ? "Remitos (todos en un solo RM)" : "Remito", referencias.remitos,
+      entradaGde("gde-remitos", "N° GDE (RM)" + (remitos.length > 1 ? " de los " + remitos.length + " remitos" : ""),
+        rmDeRemitos(gde, remitos.map((x) => x.numero)))),
   ];
   if (referencias.remito_equipo) {
     tarjetas.push(tarjetaGde("Remito del equipo en comodato", referencias.remito_equipo,
@@ -3608,11 +3618,7 @@ async function pintarPasoGde() {
       const campo = document.getElementById("gde-" + clave);
       if (campo) nuevo[clave] = campo.value.trim();
     }
-    nuevo.remitos = {};
-    remitos.forEach((x, i) => {
-      const valor = document.getElementById("gde-remito-" + i).value.trim();
-      if (valor) nuevo.remitos[x.numero] = valor;
-    });
+    nuevo.remitos = remitosConRm(remitos.map((x) => x.numero), document.getElementById("gde-remitos").value.trim());
     const orden = document.getElementById("gde-orden");
     if (orden) nuevo.orden_remito_equipo = orden.value.trim() || null;
     tramitar("gde", { gde: nuevo }, "Números GDE guardados.");
@@ -4021,7 +4027,7 @@ function ifCorto(numero) {
   return el("span", { clase: "mono", title: numero, texto: partes.length > 2 ? partes[2] : numero });
 }
 
-const COLUMNAS_IF = [["factura", "IF factura"], ["sii", "IF SII"], ["remitos", "IF remitos"], ["cv", "IF CV"], ["vale_hoja", "IF vale / hoja"],
+const COLUMNAS_IF = [["factura", "IF factura"], ["sii", "IF SII"], ["remitos", "RM remitos"], ["cv", "IF CV"], ["vale_hoja", "IF vale / hoja"],
   ["autorizacion", "IF autoriz."], ["contabilizacion", "IF contab."], ["aclaraciones", "Aclar."]];
 const NOMBRES_IF = { factura: "factura", sii: "carga en SII", remitos: "remitos", remito_equipo: "remito del equipo",
   cv: "certificado de validación", vale_hoja: "vale / hoja de entrada", autorizacion: "autorización de pago",
@@ -4129,7 +4135,8 @@ function tablaIfEntrega(entrega, abierta) {
   const cuerpo = el("tbody", {});
   for (const x of entrega.expedientes) {
     const gde = x.gde || {};
-    const remitosIf = x.remitos.filter((n) => (gde.remitos || {})[n]).length;
+    const rm = rmDeRemitos(gde, x.remitos);
+    const remitosCompletos = x.remitos.every((n) => (gde.remitos || {})[n]);
     const editando = entEstado.editando === x.id;
     cuerpo.append(el("tr", { clase: editando ? "fila-editando" : null },
       el("td", { clase: "numero" }, el("button", { type: "button", clase: "boton-celda", texto: String(x.id),
@@ -4137,7 +4144,8 @@ function tablaIfEntrega(entrega, abierta) {
       el("td", { clase: "izq" }, x.razon_social || "", el("br"), el("span", { clase: "mono texto-suave", texto: "FC " + (x.factura || "—") })),
       el("td", {}, ifCorto(gde.expediente)),
       ...COLUMNAS_IF.map(([clave]) => el("td", {}, clave === "remitos"
-        ? el("span", { clase: remitosIf === x.remitos.length ? "" : "texto-suave", texto: remitosIf + " / " + x.remitos.length })
+        ? (rm && !remitosCompletos ? el("span", { clase: "texto-suave", title: "Hay remitos nuevos sin el RM: volvé a guardarlo.",
+          texto: "falta en algún remito" }) : ifCorto(rm))
         : clave === "aclaraciones"
           ? el("span", { clase: (gde.aclaraciones || []).length ? "numero" : "texto-suave", title: (gde.aclaraciones || []).join("\n"),
             texto: (gde.aclaraciones || []).length ? String(gde.aclaraciones.length) : "—" })
@@ -4162,7 +4170,8 @@ function editorIf(x) {
   const campos = [
     entradaGde(id("factura"), "Factura", gde.factura),
     entradaGde(id("sii"), "Carga en SII", gde.sii),
-    ...x.remitos.map((n, i) => entradaGde(id("remito-" + i), "Remito " + n, (gde.remitos || {})[n])),
+    x.remitos.length ? entradaGde(id("remitos"), "Remitos (RM" + (x.remitos.length > 1 ? ", uno para los " + x.remitos.length : "") + ")",
+      rmDeRemitos(gde, x.remitos)) : null,
     x.remito_equipo ? entradaGde(id("remito_equipo"), "Remito del equipo " + x.remito_equipo, gde.remito_equipo) : null,
     entradaGde(id("cv"), "Certificado de validación", gde.cv),
     entradaGde(id("vale_hoja"), "Vale / hoja de entrada", gde.vale_hoja),
@@ -4176,8 +4185,7 @@ function editorIf(x) {
     const nuevo = {};
     for (const clave of ["factura", "sii", "cv", "vale_hoja", "autorizacion", "contabilizacion"]) nuevo[clave] = valor(clave);
     if (x.remito_equipo) nuevo.remito_equipo = valor("remito_equipo");
-    nuevo.remitos = {};
-    x.remitos.forEach((n, i) => { const v = valor("remito-" + i); if (v) nuevo.remitos[n] = v; });
+    nuevo.remitos = remitosConRm(x.remitos, valor("remitos"));
     nuevo.aclaraciones = aclaraciones.leer();
     tramitarDesdeEntrega(x, "gde_fila", { gde: nuevo }, "IF del expediente " + x.id + " guardados.");
   } },

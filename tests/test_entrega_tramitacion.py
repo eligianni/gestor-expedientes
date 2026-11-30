@@ -1,7 +1,7 @@
 """Tramitación desde la entrega: se agregan expedientes con remito, factura y EX; los IF se cargan por fila; la factura en
 SAP lleva su N° de documento (preliminar → definitiva) y, con todos los IF, se marca el pase a Contable.
 """
-from gestor import db, negocio
+from gestor import db, exportes, negocio
 from tests import ayudas, datos_prueba
 
 EX = "EX-2026-11112222- -INSSJP-GESP#INSSJP"
@@ -99,3 +99,20 @@ class PruebaTramitacionEntrega(ayudas.CasoConServidor):
                                               {"version": entrega["version"], "expedientes": [self.exp["id"]]}))
         resp = self.servidor.post("/api/entregas/%d/anular" % entrega["id"], {"version": entrega["version"], "motivo": "x"})
         self.assertEqual(resp.estado, 422)
+
+
+class PruebaRemitosEnUnSoloRm(ayudas.CasoConServidor):
+    """Todos los remitos del expediente van en un solo documento de GDE (RM)."""
+
+    def test_un_rm_para_todos_los_remitos(self):
+        con = db.conectar(self.entorno.ruta_base)
+        self.addCleanup(con.close)
+        exp = datos_prueba.armar_expediente_efia(con)
+        exp = negocio.pegar_remitos(con, exp["id"], exp["version"], None,
+                                    remitos=[{"numero": "00001-00029999", "fecha": "2026-08-31"}])
+        numeros = [r["numero"] for r in exp["datos"]["remitos"]]
+        rm = "RM-2026-12345678-INSSJP-GESP#INSSJP"
+        exp = negocio.tramitar(con, exp["id"], exp["version"], "gde_fila", {"gde": {"remitos": {n: rm for n in numeros}}})
+        self.assertNotIn("remitos", negocio.faltan_if(exp["datos"]))
+        fila = exportes._fila_numeracion(con, exp["id"])
+        self.assertEqual(fila.count(rm), 1)
