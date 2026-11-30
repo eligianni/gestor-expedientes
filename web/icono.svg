@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Gestor de expedientes">
+  <defs>
+    <linearGradient id="fondo" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1565C0"/>
+      <stop offset="1" stop-color="#1F4E8C"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#fondo)"/>
+  <!-- Carpeta del expediente -->
+  <path d="M13 21a4 4 0 0 1 4-4h9.2a4 4 0 0 1 2.9 1.2l2.6 2.8H47a4 4 0 0 1 4 4v19a4 4 0 0 1-4 4H17a4 4 0 0 1-4-4z" fill="#FFFFFF"/>
+  <!-- Tilde: expediente en regla -->
+  <path d="M24.5 34.5l5.5 5.5 10-10.5" fill="none" stroke="#1F4E8C" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

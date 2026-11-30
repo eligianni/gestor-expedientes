@@ -74,6 +74,7 @@ en `finally`. Textos: `negocio.contexto_textos` → `gestor/textos.py` (puro) �
 | Migración del seguimiento en Excel | `gestor/migracion.py` (NUMERACIÓN + solapa HBI 20252026 → expedientes, entregas) |
 | Pantalla Tablas y su Excel | `gestor/tablas.py` (columnas por tabla) + `web/app.js` (filtros, orden, vistas) |
 | Identidad de la app | `gestor/__init__.py` → `APP_ID = "gestor-expedientes"`, `__version__ = "0.1.0"` |
+| Ícono | `web/icono.svg` (pestaña y encabezado, en `ESTATICOS`) y `icono.ico` en la raíz (acceso directo de Windows; PNG de 16 a 256 px) |
 
 ## Code rules
 

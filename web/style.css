@@ -115,18 +115,11 @@ input:focus, select:focus, textarea:focus { outline: 3px solid var(--foco); outl
 }
 .encabezado-titulo { display: flex; align-items: center; gap: 12px; margin: 0; font-size: 16px; font-weight: 650; letter-spacing: -0.01em; }
 .encabezado-titulo::before {
-  content: "GE";
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  content: "";
+  flex: none;
   width: 32px;
   height: 32px;
-  border-radius: 8px;
-  background: linear-gradient(135deg, var(--info), var(--primario));
-  color: var(--primario-texto);
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
+  background: url("/icono.svg") center / contain no-repeat;  /* el ícono de la app (también en la pestaña) */
 }
 .encabezado-efector { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; color: var(--texto-suave); }
 .encabezado-efector select { font-weight: 600; color: var(--texto); }
