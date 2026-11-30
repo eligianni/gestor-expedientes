@@ -238,6 +238,10 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   expediente `listo_para_entrega`: firmado, o común/correctivo con remito, factura y EX (`firmados_sin_entrega` guarda el
   nombre viejo). Una entrega abierta y vacía se anula (`POST .../anular`, motivo en `observaciones` con «ANULADA: »;
   no se borra). El pase (también desde el asistente) pide todos los IF (`negocio.IF_DEL_PASE`).
+  La tabla de IF muestra los números completos en dos renglones (`ifCorto`) y, en CV y autorización sin número, «A la
+  firma» si ya se mandaron a firmar (`celdaFirma`). El Excel de la entrega (`/api/exportes/entrega.xlsx`) lleva dos
+  solapas: «IF» (NUMERACIÓN) y «Factura SAP» (`exportes.HOJAS_EXTRA_XLSX`, `filas_factura_sap`); el escritor arma
+  varias solapas con `xlsx_escritor.contenido_xlsx_hojas`.
 - Expediente COMÚN = trámite en el orden real (`PASOS_TRAMITE` en `app.js`, contenedores 1, 2, 8, 9, 3, 10–14): OC y
   período → remitos → CV (en firma + N° GDE) → ingreso en SAP (MIGO por remito / ML81N con el período validado y centro
   HBI/HUR, `textos.entrada_sap`) → factura y SII → caratulación (controles en orden + datos de `parametros.caratulacion`
@@ -259,6 +263,17 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   caratulación). Al final, «Aclaraciones»: hasta `negocio.MAX_ACLARACIONES` (5) números IF o PV en `gde.aclaraciones`
   (lista; `negocio._aclaraciones`). Igual en el editor de la fila de la entrega (columna «Aclar.») y en el paso
   «Documentos» del asistente clásico (que conserva la carátula guardada); el editor es `editorAclaraciones` en `app.js`.
+- Firmas: el paso 3 solo baja el CV y su referencia. En «7. Carga en GDE» van la firma del CV (en firma + N°) y, al
+  final, la autorización (`tarjetaAutorizacion`: descarga, texto, en firma → EN_FIRMA, N° → FIRMADO vía `gde_fila`); ya
+  no hay paso propio de autorización (el cierre es el 9). «Volver a "en proceso de firma"» (`cv_sin_firma`,
+  `autorizacion_sin_firma`, con confirmación) quita un N° cargado por error. El cierre siempre deja cargar la constancia
+  de contabilización (`gde_fila`); el pase, solo con FIRMADO.
+- Remitos en GDE: todos los remitos del expediente van en un solo documento RM. Se carga un solo número (paso 7, fila de
+  la entrega «RM remitos», asistente clásico) y se guarda para cada remito en `gde.remitos` (`remitosConRm` /
+  `rmDeRemitos` en `app.js`), así lo siguen leyendo el pase (`faltan_if`), lo migrado y la NUMERACIÓN (sin repetirlo).
+- Tipo de documento de GDE al lado de cada número (`TIPOS_DOC_GDE` en `app.js`, deducido del id del campo en
+  `entradaGde`): factura FACTU (DOCFI), remitos REMIT (RM), autorización PROSA (IF), el resto IFGRA (IF), aclaraciones
+  IFGRA (IF) o PV. Si el número no empieza como corresponde, avisa (no bloquea).
 - Los expedientes no se borran: «Anular expediente» (arriba del asistente, `abrirDialogoAnular`) pide un motivo y llama a
   `POST /api/expedientes/<id>/anular`; queda ANULADO y deja de contar para consumo y controles.
 - Consumo a mano: meses ya facturados sin remitos → `datos.consumo_manual` del expediente

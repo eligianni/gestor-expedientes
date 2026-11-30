@@ -41,7 +41,7 @@ def _fila_numeracion(con, id_expediente):
     sii = datos.get("sii") or {}
     gde = datos.get("gde") or {}
     gde_remitos = gde.get("remitos") or {}
-    rm = [gde_remitos[n] for n in comunes if gde_remitos.get(n)]
+    rm = list(dict.fromkeys(gde_remitos[n] for n in comunes if gde_remitos.get(n)))  # todos los remitos van en un solo RM
     if gde.get("remito_equipo"):
         rm.append(gde["remito_equipo"])
     sap = _textos_sap(con, exp["id"]) or {}
@@ -264,6 +264,41 @@ def exporte_centralizadas(con, parametros):
     return titulo, encabezados, filas, ()
 
 
+ENCABEZADOS_FACTURA_SAP = (
+    "N°", "PROVEEDOR", "OC", "PERIODO", "FACTURA", "EXPEDIENTE", "FECHA DE DOCUMENTO", "FECHA DE CONTABILIZACION", "IMPORTE",
+    "TEXTO", "ASIGNACION", "TXT CABECERA (AL INGRESAR)", "TXT CABECERA (DESPUES)", "CLASE", "TEXTO BREVE",
+    "N° DOCUMENTO SAP", "ESTADO SAP", "FALTA",
+)
+
+
+def filas_factura_sap(con, entrega_id):
+    """Por expediente de la entrega, los datos para ingresar la factura en SAP, su N° de documento y su estado."""
+    filas = []
+    for x in negocio.tramitacion_entrega(con, entrega_id)["expedientes"]:
+        f = x.get("factura_sap") or {}
+        tramite = x.get("tramite") or {}
+        filas.append([
+            x["id"], x.get("razon_social") or "", x.get("oc") or "", x.get("periodo") or "", x.get("factura") or "",
+            f.get("expediente", ""), f.get("fecha_documento", ""), f.get("fecha_contabilizacion", ""), x.get("importe_centavos"),
+            f.get("texto", ""), f.get("asignacion", ""), f.get("txt_cabecera_ingreso", ""), f.get("txt_cabecera", ""),
+            f.get("clase", ""), f.get("texto_breve", ""), tramite.get("factura_sap_doc") or "",
+            {"PRELIMINAR": "Preliminar", "DEFINITIVA": "Definitiva"}.get(tramite.get("factura_sap_estado"), "Sin ingresar"),
+            x.get("factura_sap_error") or "",
+        ])
+    return filas
+
+
+def hojas_extra_entrega(con, parametros):
+    """La entrega en Excel lleva, en otra solapa, los datos de cada factura para SAP."""
+    entrega = negocio.obtener_entrega(con, parametros.get("id"))
+    titulo = "Factura SAP — Entrega %s %d" % (entrega["efector"], entrega["numero"])
+    return [("Factura SAP", xlsx_escritor.titulo_con_fecha(titulo), list(ENCABEZADOS_FACTURA_SAP),
+             filas_factura_sap(con, entrega["id"]), ("IMPORTE",))]
+
+
+# Exportes que en Excel llevan más solapas (solo xlsx; CSV e imprimir siguen con la primera).
+HOJAS_EXTRA_XLSX = {"entrega": hojas_extra_entrega}
+
 EXPORTES = {
     "consumo-oc": exporte_consumo_oc,
     "seguimiento-oc": exporte_seguimiento_oc,
@@ -359,9 +394,11 @@ def generar(con, nombre, formato, parametros):
     titulo, encabezados, filas, moneda = exportar(con, nombre, parametros)
     archivo = "%s-%s.%s" % (nombre, date.today().strftime("%Y%m%d"), formato)
     if formato == "xlsx":
-        hoja = nombre.replace("-", " ").capitalize()
-        return (xlsx_escritor.contenido_xlsx(hoja, titulo, encabezados, filas, moneda),
-                xlsx_escritor.TIPO_XLSX, archivo, False)
+        hoja = "IF" if nombre in HOJAS_EXTRA_XLSX else nombre.replace("-", " ").capitalize()
+        hojas = [(hoja, titulo, encabezados, filas, moneda)]
+        if nombre in HOJAS_EXTRA_XLSX:
+            hojas += HOJAS_EXTRA_XLSX[nombre](con, parametros or {})
+        return xlsx_escritor.contenido_xlsx_hojas(hojas), xlsx_escritor.TIPO_XLSX, archivo, False
     if formato == "csv":
         return a_csv(encabezados, filas_como_texto(encabezados, filas, moneda)), "text/csv; charset=utf-8", archivo, False
     return a_html(titulo, encabezados, filas, moneda), "text/html; charset=utf-8", archivo, True

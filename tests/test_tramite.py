@@ -105,3 +105,29 @@ class PruebaAclaraciones(ayudas.CasoConServidor):
                          ["IF-2026-10000001-INSSJP-GESP#INSSJP", "PV-2026-10000002-INSSJP-GESP#INSSJP"])
         self.assertEqual(self._gde(["IF-2026-1000000%d-INSSJP-GESP#INSSJP" % n for n in range(6)]).estado, 400)
         self.assertEqual(self._gde(["NO-2026-10000001-INSSJP-GESP#INSSJP"]).estado, 400)
+
+
+class PruebaDeshacerFirma(ayudas.CasoConServidor):
+    """Un N° GDE cargado por error en el CV o la autorización se quita: vuelve a «en proceso de firma»."""
+
+    def setUp(self):
+        super().setUp()
+        self.con = db.conectar(self.entorno.ruta_base)
+        self.addCleanup(self.con.close)
+        self.exp = datos_prueba.armar_expediente_efia(self.con)
+
+    def _t(self, accion, **valores):
+        self.exp = negocio.tramitar(self.con, self.exp["id"], self.exp["version"], accion, valores)
+
+    def test_cv_vuelve_a_en_firma(self):
+        self._t("cv_firmado", gde=IF_CV)
+        self._t("cv_sin_firma")
+        self.assertEqual(self.exp["datos"]["gde"]["cv"], "")
+        self.assertTrue(self.exp["datos"]["tramite"]["cv_en_firma"])
+
+    def test_autorizacion_vuelve_a_en_firma(self):
+        self._t("caratular", expediente=EX)
+        self._t("autorizacion_firmada", gde=IF_AUT)
+        self.assertEqual(self.exp["estado"], "FIRMADO")
+        self._t("autorizacion_sin_firma")
+        self.assertEqual((self.exp["estado"], self.exp["datos"]["gde"]["autorizacion"]), ("EN_FIRMA", ""))
