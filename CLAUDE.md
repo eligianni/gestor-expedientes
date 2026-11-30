@@ -259,6 +259,11 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   caratulación). Al final, «Aclaraciones»: hasta `negocio.MAX_ACLARACIONES` (5) números IF o PV en `gde.aclaraciones`
   (lista; `negocio._aclaraciones`). Igual en el editor de la fila de la entrega (columna «Aclar.») y en el paso
   «Documentos» del asistente clásico (que conserva la carátula guardada); el editor es `editorAclaraciones` en `app.js`.
+- Firmas: el paso 3 solo baja el CV y su referencia. En «7. Carga en GDE» van la firma del CV (en firma + N°) y, al
+  final, la autorización (`tarjetaAutorizacion`: descarga, texto, en firma → EN_FIRMA, N° → FIRMADO vía `gde_fila`); ya
+  no hay paso propio de autorización (el cierre es el 9). «Volver a "en proceso de firma"» (`cv_sin_firma`,
+  `autorizacion_sin_firma`, con confirmación) quita un N° cargado por error. El cierre siempre deja cargar la constancia
+  de contabilización (`gde_fila`); el pase, solo con FIRMADO.
 - Remitos en GDE: todos los remitos del expediente van en un solo documento RM. Se carga un solo número (paso 7, fila de
   la entrega «RM remitos», asistente clásico) y se guarda para cada remito en `gde.remitos` (`remitosConRm` /
   `rmDeRemitos` en `app.js`), así lo siguen leyendo el pase (`faltan_if`), lo migrado y la NUMERACIÓN (sin repetirlo).

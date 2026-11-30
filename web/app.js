@@ -2023,7 +2023,7 @@ function esCentralizada() {
 const PASOS_TRAMITE = [
   [1, "1. OC y período"], [2, "2. Remitos"], [8, "3. Certificado de validación"], [9, "4. Ingreso en SAP"],
   [3, "5. Factura y SII"], [10, "6. Caratulación"], [11, "7. Carga en GDE"], [12, "8. Factura en SAP"],
-  [13, "9. Autorización de pago"], [14, "10. Cierre"],
+  [14, "9. Cierre"],
 ];
 const PASOS_CLASICOS = [[1, "1. OC y período"], [2, "2. Remitos"], [3, "3. Factura y SII"], [4, "4. Controles"],
   [5, "5. Textos"], [6, "6. Documentos"], [7, "7. Estado"]];
@@ -2061,13 +2061,12 @@ function pasoSegunEstado(exp) {
   const gde = exp.datos.gde || {};
   if (exp.estado === "BORRADOR") {
     if (!(exp.datos.remitos || []).length) return 2;
-    if (!gde.cv) return 8;
+    if (!tramite.cv_en_firma && !gde.cv) return 8;
     if (!tramite.ingreso_sap) return 9;
     if (!(exp.datos.factura || {}).numero) return 3;
     return 10;
   }
-  if (exp.estado === "CONTROLADO") return tramite.factura_sap ? 13 : (gde.factura ? 12 : 11);
-  if (exp.estado === "EN_FIRMA") return 13;
+  if (exp.estado === "CONTROLADO" || exp.estado === "EN_FIRMA") return gde.factura && !tramite.factura_sap ? 12 : 11;
   return 14;
 }
 
@@ -2086,7 +2085,7 @@ function mostrarPaso(paso) {
     ? { 1: pintarPaso1, 2: pintarPaso2, 3: pintarPasoCvFirmado, 4: pintarPasoNotaCentral }
     : { 1: pintarPaso1, 2: pintarPaso2, 3: pintarPaso3, 4: pintarPaso4, 5: pintarPaso5, 6: pintarPaso6, 7: pintarPaso7,
       8: pintarPasoCertificado, 9: pintarPasoIngresoSap, 10: pintarPasoCaratulacion, 11: pintarPasoGde,
-      12: pintarPasoFacturaSap, 13: pintarPasoAutorizacion, 14: pintarPasoCierre };
+      12: pintarPasoFacturaSap, 14: pintarPasoCierre };
   if (pintores[paso]) pintores[paso]();
 }
 
@@ -3455,28 +3454,14 @@ async function pintarPasoCertificado() {
   cargando(contenedor);
   const textos = await textosTramite();
   if (!textos) { vaciar(contenedor); return; }
-  const exp = expEstado.exp;
-  const tramite = exp.datos.tramite || {};
-  const gde = exp.datos.gde || {};
   vaciar(contenedor,
     el("h3", { texto: tituloPaso(8) }),
     el("p", { clase: "texto-suave", texto: "Sale con el período y las cantidades de los remitos: no necesita la factura." }),
     el("div", { clase: "acciones" }, botonCertificado()),
     textos.referencia_cv ? bloqueTexto("Referencia GDE del certificado", textos.referencia_cv, false)
       : avisoFalta("Referencia: " + textos.referencia_cv_error),
-    el("h4", { texto: "Firma" }),
-    estadoFirma(gde.cv, tramite.cv_en_firma),
-    gde.cv ? null : el("div", { clase: "acciones" }, tramite.cv_en_firma
-      ? el("button", { type: "button", clase: "secundario", texto: "Quitar «en proceso de firma»",
-        onclick: () => tramitar("cv_en_firma", { hecho: false }, "Marca quitada.") })
-      : el("button", { type: "button", texto: "Marcar en proceso de firma",
-        onclick: () => tramitar("cv_en_firma", { hecho: true }, "Certificado en proceso de firma.") })),
-    el("form", { clase: "formulario", novalidate: true, onsubmit: (e) => {
-      e.preventDefault();
-      tramitar("cv_firmado", { gde: document.getElementById("tr-cv").value.trim() }, "N° GDE del certificado guardado.");
-    } },
-      entradaGde("tr-cv", "N° GDE del certificado firmado", gde.cv),
-      el("div", { clase: "acciones" }, el("button", { type: "submit", texto: "Guardar N° del certificado firmado" }), botonSiguiente())));
+    el("p", { clase: "texto-suave", texto: "La firma del certificado se marca en «7. Carga en GDE», cuando se sube todo a GDE." }),
+    el("div", { clase: "acciones" }, botonSiguiente()));
 }
 
 // 4. Ingreso en SAP del bien (vale de entrada, un bloque por remito) o del servicio (hoja de entrada).
@@ -3604,6 +3589,7 @@ async function pintarPasoGde() {
   const exp = expEstado.exp;
   const gde = exp.datos.gde || {};
   const referencias = Object.fromEntries((textos.referencias || []).map((x) => [x.clave, x.referencia]));
+  const tramite = exp.datos.tramite || {};
   const remitos = exp.datos.remitos.filter((x) => !x.es_equipo_comodato);
   const tarjetas = [
     tarjetaGde("Factura", referencias.factura, entradaGde("gde-factura", "N° GDE", gde.factura)),
@@ -3619,8 +3605,14 @@ async function pintarPasoGde() {
         campoFormulario("gde-orden", "Orden del remito del equipo en el expediente",
           entrada(gde.orden_remito_equipo ?? "", { type: "number", min: "1", inputmode: "numeric", clase: "entrada-corta" })))));
   }
-  tarjetas.push(tarjetaGde("Certificado de validación", referencias.cv,
-    el("p", { clase: "texto-suave", texto: gde.cv ? "N° GDE: " + gde.cv + " (cargado en el paso 3)." : "Falta el N° GDE del certificado firmado (paso 3)." })));
+  tarjetas.push(tarjetaGde("Certificado de validación", referencias.cv, el("div", {},
+    estadoFirma(gde.cv, tramite.cv_en_firma),
+    gde.cv ? botonDeshacerFirma("cv_sin_firma", "del certificado de validación", gde.cv) : el("div", { clase: "acciones" }, tramite.cv_en_firma
+      ? el("button", { type: "button", clase: "secundario", texto: "Quitar «en proceso de firma»",
+        onclick: () => tramitar("cv_en_firma", { hecho: false }, "Marca quitada.") })
+      : el("button", { type: "button", clase: "secundario", texto: "Marcar en proceso de firma",
+        onclick: () => tramitar("cv_en_firma", { hecho: true }, "Certificado en proceso de firma.") })),
+    entradaGde("gde-cv", "N° GDE del certificado firmado", gde.cv))));
   tarjetas.push(tarjetaGde(referencias.vale_hoja && referencias.vale_hoja.includes("VALE") ? "Vale de entrada" : "Hoja de entrada",
     referencias.vale_hoja, entradaGde("gde-vale_hoja", "N° GDE", gde.vale_hoja)));
   if (textos.constancia_comodato) {
@@ -3630,23 +3622,26 @@ async function pintarPasoGde() {
   }
   const aclaraciones = editorAclaraciones("gde-aclaracion", gde.aclaraciones);
   tarjetas.push(tarjetaGde("Aclaraciones", null, aclaraciones.nodo));
+  tarjetas.push(tarjetaAutorizacion(textos, exp));
   const guardar = (e) => {
     e.preventDefault();
     const nuevo = {};
     nuevo.aclaraciones = aclaraciones.leer();
-    for (const clave of ["factura", "sii", "oc_pdf", "remito_equipo", "vale_hoja", "constancia"]) {
+    for (const clave of ["factura", "sii", "oc_pdf", "remito_equipo", "cv", "vale_hoja", "constancia", "autorizacion"]) {
       const campo = document.getElementById("gde-" + clave);
       if (campo) nuevo[clave] = campo.value.trim();
     }
     nuevo.remitos = remitosConRm(remitos.map((x) => x.numero), document.getElementById("gde-remitos").value.trim());
     const orden = document.getElementById("gde-orden");
     if (orden) nuevo.orden_remito_equipo = orden.value.trim() || null;
-    tramitar("gde", { gde: nuevo }, "Números GDE guardados.");
+    // gde_fila: con el N° de la autorización firmada (y el EX cargado) el expediente queda «Firmado».
+    tramitar("gde_fila", { gde: nuevo }, "Números GDE guardados.");
   };
   vaciar(contenedor,
     el("h3", { texto: tituloPaso(11) }),
     el("p", { clase: "texto-suave", texto: "Copiá la referencia de cada documento al subirlo a GDE y anotá su número. "
-      + "Se puede guardar a medias y seguir después." }),
+      + "El certificado y la autorización se mandan a firmar acá. Se puede guardar a medias y seguir después "
+      + "(guardá antes de marcar algo «en proceso de firma», así no se pierde lo escrito)." }),
     textos.referencias_error ? avisoFalta("Referencias: " + textos.referencias_error) : null,
     el("form", { clase: "formulario", novalidate: true, onsubmit: guardar }, ...tarjetas,
       el("div", { clase: "acciones" }, el("button", { type: "submit", texto: "Guardar números GDE" }), botonSiguiente())));
@@ -3681,41 +3676,40 @@ async function pintarPasoFacturaSap() {
   vaciar(contenedor, ...partes);
 }
 
-// 9. Autorización de pago: descarga, en firma (~1 día) y N° GDE de la firmada (queda FIRMADO).
-async function pintarPasoAutorizacion() {
-  const contenedor = document.getElementById("asistente-paso-13");
-  cargando(contenedor);
-  const textos = await textosTramite();
-  if (!textos) { vaciar(contenedor); return; }
-  const exp = expEstado.exp;
+/** Botón para corregir un N° GDE cargado por error: lo quita (con confirmación) y vuelve a «en proceso de firma». */
+function botonDeshacerFirma(accion, delDocumento, numero) {
+  return el("div", { clase: "acciones" }, el("button", { type: "button", clase: "secundario", texto: "Volver a «en proceso de firma»",
+    onclick: () => {
+      if (!window.confirm("¿Quitar el N° " + numero + " " + delDocumento + "? Vuelve a quedar «en proceso de firma».")) return;
+      tramitar(accion, {}, "Se quitó el N° " + delDocumento + ": quedó «en proceso de firma».");
+    } }));
+}
+
+/** Autorización de pago (al final de la carga en GDE): descarga, textos, en firma (~1 día) y N° GDE de la firmada. */
+function tarjetaAutorizacion(textos, exp) {
   const gde = exp.datos.gde || {};
-  const base = "/api/expedientes/" + exp.id;
-  const partes = [el("h3", { texto: tituloPaso(13) })];
-  if (!gde.expediente) partes.push(avisoFalta("Primero cargá el N° de expediente en la caratulación (paso 6)."));
+  const partes = [];
+  if (!gde.expediente) partes.push(avisoFalta("Para la autorización hace falta el N° de expediente (paso 6, caratulación)."));
   if (textos.autorizacion) {
     partes.push(el("div", { clase: "acciones" },
-      el("a", { clase: "boton", href: base + "/autorizacion.docx", download: "", texto: "Descargar autorización (.docx)" })),
-    bloqueTexto("Referencia de la autorización", textos.autorizacion.referencia, false),
+      el("a", { clase: "boton secundario", href: "/api/expedientes/" + exp.id + "/autorizacion.docx", download: "",
+        texto: "Descargar autorización (.docx)" })),
     bloqueTexto("Autorización de pago", textos.autorizacion.cuerpo, true));
   } else {
     partes.push(avisoFalta("Autorización: " + textos.autorizacion_error));
   }
   const enFirma = exp.estado === "EN_FIRMA" ? (exp.datos.historial || []).slice().reverse()
     .find((h) => h.estado === "EN_FIRMA") : null;
-  partes.push(el("h4", { texto: "Firma" }),
-    estadoFirma(gde.autorizacion, enFirma ? enFirma.fecha.slice(0, 10) : null));
-  if (exp.estado === "CONTROLADO") {
-    partes.push(el("div", { clase: "acciones" }, el("button", { type: "button", texto: "Marcar en proceso de firma",
+  partes.push(estadoFirma(gde.autorizacion, enFirma ? enFirma.fecha.slice(0, 10) : null));
+  if (gde.autorizacion && exp.estado !== "COMPLETO") {
+    partes.push(botonDeshacerFirma("autorizacion_sin_firma", "de la autorización de pago", gde.autorizacion));
+  }
+  if (exp.estado === "CONTROLADO" && !gde.autorizacion) {
+    partes.push(el("div", { clase: "acciones" }, el("button", { type: "button", clase: "secundario", texto: "Marcar en proceso de firma",
       onclick: () => tramitar("autorizacion_en_firma", {}, "Autorización en proceso de firma.") })));
   }
-  partes.push(el("form", { clase: "formulario", novalidate: true, onsubmit: (e) => {
-    e.preventDefault();
-    tramitar("autorizacion_firmada", { gde: document.getElementById("tr-autorizacion").value.trim() },
-      "Autorización firmada: el expediente quedó «Firmado».");
-  } },
-    entradaGde("tr-autorizacion", "N° GDE de la autorización firmada", gde.autorizacion),
-    el("div", { clase: "acciones" }, el("button", { type: "submit", texto: "Guardar N° de la autorización firmada" }), botonSiguiente())));
-  vaciar(contenedor, ...partes);
+  partes.push(entradaGde("gde-autorizacion", "N° GDE de la autorización firmada", gde.autorizacion));
+  return tarjetaGde("Autorización de pago", textos.autorizacion ? textos.autorizacion.referencia : null, el("div", {}, ...partes));
 }
 
 // 10. Cierre: constancia de contabilización al expediente y pase al buzón de Contable (queda COMPLETO).
@@ -3736,17 +3730,19 @@ async function pintarPasoCierre() {
       + fechaCorta(tramite.pase) + "." + (exp.estado === "COMPLETO" ? " Va en la próxima entrega (pantalla Entregas)." : "") })));
   }
   if (constancia) partes.push(bloqueTexto("Referencia de la constancia de contabilización", constancia.referencia, false));
-  if (["FIRMADO", "COMPLETO"].includes(exp.estado)) {
-    partes.push(el("form", { clase: "formulario panel", novalidate: true, onsubmit: (e) => {
-      e.preventDefault();
-      tramitar("pase", { gde: document.getElementById("tr-contabilizacion").value.trim() },
-        "Pase dado: el expediente quedó «Completo».");
-    } },
-      entradaGde("tr-contabilizacion", "N° GDE de la constancia de contabilización", gde.contabilizacion),
-      el("div", { clase: "acciones" }, el("button", { type: "submit",
-        texto: exp.estado === "COMPLETO" ? "Guardar N° de la constancia" : "Guardar y dar el pase al buzón de Contable" }))));
-  } else if (!["ENVIADO", "CONTABILIZADO", "CERRADO", "ANULADO"].includes(exp.estado)) {
-    partes.push(avisoFalta("El pase se da con la autorización de pago firmada (paso 9)."));
+  const puedePase = exp.estado === "FIRMADO";
+  const valorConstancia = () => document.getElementById("tr-contabilizacion").value.trim();
+  partes.push(el("form", { clase: "formulario panel", novalidate: true, onsubmit: (e) => {
+    e.preventDefault();
+    tramitar("gde_fila", { gde: { contabilizacion: valorConstancia() } }, "N° de la constancia de contabilización guardado.");
+  } },
+    entradaGde("tr-contabilizacion", "N° GDE de la constancia de contabilización", gde.contabilizacion),
+    el("div", { clase: "acciones" },
+      el("button", { type: "submit", clase: puedePase ? "secundario" : null, texto: "Guardar N° de la constancia" }),
+      puedePase ? el("button", { type: "button", texto: "Guardar y dar el pase al buzón de Contable",
+        onclick: () => tramitar("pase", { gde: valorConstancia() }, "Pase dado: el expediente quedó «Completo».") }) : null)));
+  if (!puedePase && !tramite.pase && !["ENVIADO", "CONTABILIZADO", "CERRADO", "ANULADO"].includes(exp.estado)) {
+    partes.push(avisoFalta("El pase se da con la autorización de pago firmada (en «7. Carga en GDE») y todos los IF cargados."));
   }
   partes.push(...partesEstado(exp, true));
   vaciar(contenedor, ...partes);
@@ -3767,7 +3763,8 @@ function pintarPaso7() {
 }
 
 const ACCIONES_HISTORIAL = {
-  CV_EN_FIRMA: "Certificado en firma", CV_FIRMADO: "Certificado firmado", INGRESO_SAP: "Ingreso en SAP",
+  CV_EN_FIRMA: "Certificado en firma", CV_FIRMADO: "Certificado firmado", CV_SIN_FIRMA: "Certificado: N° quitado",
+  AUTORIZACION_SIN_FIRMA: "Autorización: N° quitado", GDE_FILA: "Números GDE", INGRESO_SAP: "Ingreso en SAP",
   CARATULAR: "Caratulación (EX)", GDE: "Números GDE", FACTURA_SAP: "Factura en SAP",
   AUTORIZACION_EN_FIRMA: "Autorización en firma", AUTORIZACION_FIRMADA: "Autorización firmada",
   PASE: "Pase al buzón de Contable",

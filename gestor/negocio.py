@@ -2147,7 +2147,9 @@ def guardar_gde(con, id_expediente, version, gde):
 ACCIONES_TRAMITE = ("cv_en_firma", "cv_firmado", "ingreso_sap", "caratular", "gde", "factura_sap",
                     "autorizacion_en_firma", "autorizacion_firmada", "pase",
                     # desde la tramitación de la entrega
-                    "gde_fila", "sin_pase", "factura_doc", "factura_estado")
+                    "gde_fila", "sin_pase", "factura_doc", "factura_estado",
+                    # deshacer un N° GDE cargado por error: vuelve a «en proceso de firma»
+                    "cv_sin_firma", "autorizacion_sin_firma")
 # Lo que se tramita desde la entrega vale también para los correctivos (que después de facturar siguen el flujo común).
 _ACCIONES_ENTREGA = ("gde_fila", "pase", "sin_pase", "factura_doc", "factura_estado")
 ESTADOS_FACTURA_SAP = ("PRELIMINAR", "DEFINITIVA")
@@ -2264,6 +2266,15 @@ def tramitar(con, id_expediente, version, accion, valores=None):
             gde.update(parcial)
             if accion == "gde_fila" and gde.get("autorizacion") and estado in ("CONTROLADO", "EN_FIRMA"):
                 estado = "FIRMADO"  # con el N° de la autorización firmada
+        elif accion == "cv_sin_firma":
+            gde["cv"] = ""
+            tramite["cv_en_firma"] = tramite.get("cv_en_firma") or hoy
+        elif accion == "autorizacion_sin_firma":
+            if estado == "COMPLETO":
+                raise ErrorNegocio("El expediente ya tiene el pase a Contable: primero quitá el pase.")
+            gde["autorizacion"] = ""
+            if estado == "FIRMADO":
+                estado = "EN_FIRMA"
         elif accion == "sin_pase":
             if estado != "COMPLETO":
                 raise ErrorNegocio("El expediente no tiene el pase dado.")
