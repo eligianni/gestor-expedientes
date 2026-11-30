@@ -3142,14 +3142,32 @@ function normalizarGde(texto) {
   return String(texto || "").toUpperCase().replace(/%/g, "#").replace(/-\s+-/g, "-\u0000-").replace(/\s+/g, "").replace(/\u0000/g, " ");
 }
 
+// Tipo de documento de GDE de cada documento del expediente y con qué empieza su número (se ve al lado del campo).
+const TIPOS_DOC_GDE = {
+  factura: ["FACTU", ["DOCFI"]], remitos: ["REMIT", ["RM"]], remito_equipo: ["REMIT", ["RM"]], autorizacion: ["PROSA", ["IF"]],
+  sii: ["IFGRA", ["IF"]], oc_pdf: ["IFGRA", ["IF"]], cv: ["IFGRA", ["IF"]], vale_hoja: ["IFGRA", ["IF"]],
+  constancia: ["IFGRA", ["IF"]], contabilizacion: ["IFGRA", ["IF"]], aclaracion: ["IFGRA o PV", ["IF", "PV"]],
+};
+
+/** El tipo de documento según el id del campo («gde-factura», «eif-3-remitos», «tr-cv», «…-aclaracion-2»). */
+function tipoDocGde(id) {
+  const clave = id.replace(/-\d+$/, "").split("-").pop();
+  return id.startsWith("central-") ? null : TIPOS_DOC_GDE[clave] || null;
+}
+
 function entradaGde(id, etiqueta, valor) {
   const control = entrada(valor || "", { id, clase: "mono", autocomplete: "off", spellcheck: "false" });
   const ayuda = el("p", { id: id + "-estado", clase: "texto-suave", "aria-live": "polite" });
   control.setAttribute("aria-describedby", id + "-estado");
+  const tipo = tipoDocGde(id);
   const revisar = () => {
     const normalizado = normalizarGde(control.value);
     if (!control.value.trim()) { ayuda.textContent = ""; control.removeAttribute("aria-invalid"); return; }
-    if (RE_GDE.test(normalizado)) {
+    if (RE_GDE.test(normalizado) && tipo && !tipo[1].includes(normalizado.split("-")[0])) {
+      // Válido, pero no es el tipo de documento que corresponde: se avisa (no se bloquea).
+      ayuda.textContent = "⚠ Este documento es " + tipo[0] + ": su número empieza con " + tipo[1].join(" o ") + ".";
+      control.removeAttribute("aria-invalid");
+    } else if (RE_GDE.test(normalizado)) {
       ayuda.textContent = "✓ Válido: " + normalizado;
       control.removeAttribute("aria-invalid");
     } else {
@@ -3159,7 +3177,9 @@ function entradaGde(id, etiqueta, valor) {
   };
   control.addEventListener("input", revisar);
   revisar();
-  return el("div", { clase: "campo campo-ancho" }, el("label", { for: id, texto: etiqueta }), control, ayuda);
+  return el("div", { clase: "campo campo-ancho" },
+    el("label", { for: id }, etiqueta, tipo ? el("span", { clase: "tipo-gde", texto: tipo[0] + " · " + tipo[1].join(" / ") }) : null),
+    control, ayuda);
 }
 
 function pintarPaso6() {
