@@ -1942,6 +1942,46 @@ function abrirDialogoAnular() {
   motivo.focus();
 }
 
+/** Carpeta de la documentación del expediente: la ruta, «Abrir carpeta» (en el explorador de esta PC) y el lápiz para cambiarla. */
+function pintarCarpeta(editando) {
+  const caja = document.getElementById("asistente-carpeta");
+  const exp = expEstado.exp;
+  caja.hidden = !exp || !exp.datos;
+  if (caja.hidden) { vaciar(caja); return; }
+  const ruta = exp.datos.carpeta || "";
+  if (!editando && !ruta) {
+    vaciar(caja, el("button", { type: "button", clase: "secundario", texto: "+ Carpeta de la documentación",
+      onclick: () => { pintarCarpeta(true); document.getElementById("carpeta-ruta").focus(); } }));
+    return;
+  }
+  if (editando) {
+    const campo = entrada(ruta, { id: "carpeta-ruta", clase: "mono", autocomplete: "off", spellcheck: "false",
+      placeholder: "Por ejemplo C:\\Users\\...\\Expedientes\\2026\\EFIA 08-26" });
+    vaciar(caja, el("form", { clase: "formulario carpeta-form", novalidate: true, onsubmit: async (e) => {
+      e.preventDefault();
+      limpiarAvisos();
+      estado.recargar = () => abrirExpediente(exp.id, expEstado.paso);
+      const actualizado = await api("PUT", "/api/expedientes/" + exp.id + "/carpeta", { version: exp.version, carpeta: campo.value });
+      if (!actualizado) return;
+      expEstado.exp = actualizado;
+      pintarEncabezadoAsistente();
+      mostrarAviso(actualizado.datos.carpeta ? "Carpeta guardada." : "Carpeta quitada.", "exito");
+    } },
+    campoFormulario("carpeta-ruta", "Carpeta de la documentación", campo,
+      "Copiá la ruta desde el explorador (clic derecho en la carpeta → «Copiar como ruta», o la barra de direcciones) y pegala acá."),
+    el("div", { clase: "acciones" }, el("button", { type: "submit", clase: "secundario", texto: "Guardar carpeta" }),
+      el("button", { type: "button", clase: "secundario", texto: "Cancelar", onclick: () => pintarCarpeta(false) }))));
+    return;
+  }
+  vaciar(caja, el("div", { clase: "acciones" },
+    el("button", { type: "button", texto: "Abrir carpeta", title: ruta, onclick: async () => {
+      limpiarAvisos();
+      if (await api("POST", "/api/expedientes/" + exp.id + "/carpeta/abrir", {})) mostrarAviso("Se abrió la carpeta en el explorador.", "exito");
+    } }),
+    el("span", { clase: "mono texto-suave ruta-carpeta", texto: ruta }),
+    botonLapiz("Cambiar la carpeta de la documentación", () => pintarCarpeta(true))));
+}
+
 function mostrarAsistente() {
   document.getElementById("expedientes-lista-bloque").hidden = true;
   document.getElementById("asistente").hidden = false;
@@ -1951,6 +1991,7 @@ function pintarEncabezadoAsistente() {
   const { exp, ficha } = expEstado;
   const titulo = document.getElementById("asistente-titulo");
   const resumen = document.getElementById("asistente-resumen");
+  pintarCarpeta();
   if (!exp) {
     document.getElementById("asistente-anular").hidden = true;
     titulo.textContent = "Nuevo expediente";
@@ -2497,6 +2538,7 @@ function abrirDialogoRemitos(indice) {
 }
 
 const MAX_REMITOS = 20;
+const MAX_ACLARACIONES = 5;
 const MESES_NOMBRE = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
   "noviembre", "diciembre"];
 
@@ -2650,6 +2692,12 @@ async function pintarPaso3() {
   });
   const archivoFactura = el("input", { type: "file", accept: "application/pdf,.pdf" });
   const archivoSii = el("input", { type: "file", accept: "application/pdf,.pdf" });
+  // Si el expediente tiene carpeta, sus PDF se eligen de una lista y se leen sin subirlos.
+  archivoFactura.carpeta = el("select", { id: "fac-pdf-carpeta" });
+  archivoSii.carpeta = el("select", { id: "sii-pdf-carpeta" });
+  const desdeCarpeta = el("div", { clase: "grilla-dialogo", hidden: true },
+    campoFormulario("fac-pdf-carpeta", "Factura (de la carpeta del expediente)", archivoFactura.carpeta),
+    campoFormulario("sii-pdf-carpeta", "Carga en el SII (de la carpeta del expediente)", archivoSii.carpeta));
   const tablaDatos = el("table", { clase: "tabla-comprobantes" },
     el("thead", {}, el("tr", {},
       el("th", { scope: "col", clase: "izq", texto: "Dato" }), el("th", { scope: "col", texto: "Factura" }),
@@ -2663,6 +2711,7 @@ async function pintarPaso3() {
       el("h4", { id: "comprobantes-pdf-titulo", texto: "Cargar desde los PDF" }),
       el("p", { clase: "texto-suave", texto: "Subí el PDF de la factura y el de su carga en el SII: se completan los datos y se controlan "
         + "enseguida contra el expediente. Podés subir uno solo; lo que no se encuentre lo completás a mano en la tabla." }),
+      desdeCarpeta,
       el("div", { clase: "grilla-dialogo" },
         campoFormulario("fac-pdf", "PDF de la factura", archivoFactura, "El PDF digital del proveedor (no un escaneo)."),
         campoFormulario("sii-pdf", "PDF de la carga en el SII", archivoSii, "La constancia «Factura de Proveedor» del SII.")),
@@ -2690,6 +2739,7 @@ async function pintarPaso3() {
   if (factura.numero || Object.entries(siiGuardado).some(([k, v]) => k !== "faltantes" && v)) revisarComprobantes(true);
   else vaciar(document.getElementById("comprobantes-resumen"),
     el("span", { clase: "texto-suave", texto: "Subí los PDF o completá la factura para controlarla." }));
+  cargarPdfsDeCarpeta(archivoFactura, archivoSii, desdeCarpeta);
 }
 
 /** Completa las columnas SII / Debe ser y marca en cada fila si coincide. */
@@ -2739,14 +2789,42 @@ function facturaDelFormulario() {
 }
 
 /** Lee los PDF elegidos (factura y/o SII), completa la tabla y controla enseguida. */
+/** Lo elegido para leer: el PDF subido o, si no, el elegido de la carpeta del expediente (FormData o null). */
+function pdfElegido(control) {
+  const datos = new FormData();
+  if (control.files[0]) {
+    datos.append("archivo", control.files[0], control.files[0].name);
+    return datos;
+  }
+  if (control.carpeta && control.carpeta.value) {
+    datos.append("expediente", String(expEstado.exp.id));
+    datos.append("archivo_carpeta", control.carpeta.value);
+    return datos;
+  }
+  return null;
+}
+
+/** Llena las listas de PDF de la carpeta del expediente (si tiene), con el que parece de cada tipo ya elegido. */
+async function cargarPdfsDeCarpeta(archivoFactura, archivoSii, bloque) {
+  if (!expEstado.exp.datos.carpeta) return;
+  const respuesta = await api("GET", "/api/expedientes/" + expEstado.exp.id + "/carpeta/pdfs");
+  if (!respuesta) { limpiarAvisos(); return; }  // la carpeta no está en esta PC: queda la subida de siempre
+  const opciones = (sugerido) => [el("option", { value: "", texto: respuesta.archivos.length ? "— Elegí un PDF —" : "(no hay PDF en la carpeta)" }),
+    ...respuesta.archivos.map((n) => el("option", { value: n, texto: n, selected: sugerido === n }))];
+  const buscar = (re) => respuesta.archivos.find((n) => re.test(n)) || "";
+  vaciar(archivoFactura.carpeta, ...opciones(buscar(/fc|factura/i)));
+  vaciar(archivoSii.carpeta, ...opciones(buscar(/sii/i)));
+  bloque.hidden = false;
+}
+
 async function leerComprobantesPdf(archivoFactura, archivoSii) {
   limpiarAvisos();
-  if (!archivoFactura.files[0] && !archivoSii.files[0]) { mostrarAviso("Elegí el PDF de la factura, el del SII o los dos.", "error"); return; }
+  const pdfFactura = pdfElegido(archivoFactura);
+  const pdfSii = pdfElegido(archivoSii);
+  if (!pdfFactura && !pdfSii) { mostrarAviso("Elegí el PDF de la factura, el del SII o los dos.", "error"); return; }
   const notas = [];
-  if (archivoFactura.files[0]) {
-    const datos = new FormData();
-    datos.append("archivo", archivoFactura.files[0], archivoFactura.files[0].name);
-    const respuesta = await api("POST", "/api/comprobantes/factura-pdf", datos);
+  if (pdfFactura) {
+    const respuesta = await api("POST", "/api/comprobantes/factura-pdf", pdfFactura);
     if (!respuesta) return;
     const leido = respuesta.leido;
     expEstado.facturaPdf = leido;
@@ -2758,10 +2836,8 @@ async function leerComprobantesPdf(archivoFactura, archivoSii) {
     if (leido.faltantes.length) notas.push("No se encontró en la factura: " + leido.faltantes.join(", ") + ". Completalo a mano.");
     notas.push(...leido.avisos);
   }
-  if (archivoSii.files[0]) {
-    const datos = new FormData();
-    datos.append("archivo", archivoSii.files[0], archivoSii.files[0].name);
-    const respuesta = await api("POST", "/api/comprobantes/sii-pdf", datos);
+  if (pdfSii) {
+    const respuesta = await api("POST", "/api/comprobantes/sii-pdf", pdfSii);
     if (!respuesta) return;
     usarSii(respuesta.sii, notas);
   }
@@ -3055,7 +3131,7 @@ async function pintarPaso5() {
 
 const RE_GDE = /^(EX|IF|PV|RM|DOCFI|NO|ME|PROSA|IFGRA|ITFCO)-\d{4}-\d{6,9}-( -)?INSSJP-[A-Z0-9]+#INSSJP$/;
 const CAMPOS_GDE = [
-  ["expediente", "Expediente (EX)"], ["caratula", "Carátula"], ["factura", "Factura"], ["sii", "Carga en SII"],
+  ["expediente", "Expediente (EX)"], ["factura", "Factura"], ["sii", "Carga en SII"],
   ["oc_pdf", "PDF de la OC (vacío = el de la OC)"], ["remito_equipo", "Remito del equipo en comodato"], ["cv", "Certificado de validación"],
   ["vale_hoja", "Vale / hoja de entrada"], ["autorizacion", "Autorización de pago"], ["constancia", "Constancia de comodato"],
   ["contabilizacion", "Constancia de contabilización"],
@@ -3095,13 +3171,17 @@ function pintarPaso6() {
   const orden = campoFormulario("gde-orden", "Orden del remito del equipo en el expediente",
     entrada(gde.orden_remito_equipo ?? "", { type: "number", min: "1", inputmode: "numeric", clase: "entrada-corta" }));
   const remitosGde = remitos.map((r, i) => entradaGde("gde-remito-" + i, "Remito " + r.numero, (gde.remitos || {})[r.numero]));
+  const aclaracionesClasico = editorAclaraciones("gde-aclaracion", gde.aclaraciones);
+  expEstado.leerAclaraciones = aclaracionesClasico.leer;
   vaciar(contenedor,
     el("h3", { texto: "6. Números de GDE" }),
     el("form", { clase: "formulario", novalidate: true, onsubmit: guardarGde },
-      ...campos.slice(0, 5),
+      ...campos.slice(0, 4),
       remitosGde.length ? el("h4", { texto: "Remitos" }) : null,
       ...remitosGde,
-      ...campos.slice(5),
+      ...campos.slice(4),
+      el("h4", { texto: "Aclaraciones" }),
+      aclaracionesClasico.nodo,
       orden,
       el("div", { clase: "acciones" },
         el("button", { type: "submit", texto: "Guardar números GDE" }),
@@ -3114,6 +3194,8 @@ async function guardarGde(evento) {
   const exp = expEstado.exp;
   const gde = {};
   for (const [clave] of CAMPOS_GDE) gde[clave] = document.getElementById("gde-" + clave).value.trim();
+  gde.caratula = (exp.datos.gde || {}).caratula || "";  // ya no se pide: se conserva el que hubiera (migrados)
+  gde.aclaraciones = expEstado.leerAclaraciones ? expEstado.leerAclaraciones() : [];
   gde.remitos = {};
   exp.datos.remitos.filter((r) => !r.es_equipo_comodato).forEach((r, i) => {
     const valor = document.getElementById("gde-remito-" + i).value.trim();
@@ -3452,6 +3534,26 @@ async function pintarPasoCaratulacion() {
   vaciar(contenedor, ...partes);
 }
 
+/** Aclaraciones de la carga en GDE: hasta MAX_ACLARACIONES números IF o PV, una fila cada una, con «+ Otra aclaración».
+ * Devuelve { nodo, leer } (leer → la lista sin las vacías). Se usa en el trámite, en la entrega y en el asistente clásico. */
+function editorAclaraciones(idBase, guardadas) {
+  const lista = el("div", { clase: "lista-aclaraciones" });
+  const otra = el("button", { type: "button", clase: "secundario", texto: "+ Otra aclaración" });
+  const agregar = (valor) => {
+    const n = lista.children.length + 1;
+    lista.append(entradaGde(idBase + "-" + n, "Aclaración " + n + " (IF o PV)", valor));
+    otra.disabled = lista.children.length >= MAX_ACLARACIONES;
+  };
+  otra.addEventListener("click", () => { agregar(""); lista.lastElementChild.querySelector("input").focus(); });
+  ((guardadas || []).length ? guardadas : [""]).forEach(agregar);
+  return {
+    nodo: el("div", { clase: "aclaraciones" },
+      el("p", { clase: "texto-suave", texto: "Si el expediente lleva aclaraciones, cargá su número (IF o PV). Hasta " + MAX_ACLARACIONES + "." }),
+      lista, el("div", { clase: "acciones" }, otra)),
+    leer: () => [...lista.querySelectorAll("input")].map((i) => i.value.trim()).filter(Boolean),
+  };
+}
+
 // Documentos de la carga en GDE (la autorización y la constancia de contabilización van en sus propios pasos).
 const GDE_DE_REFERENCIA = { factura: "factura", sii: "sii", remito_equipo: "remito_equipo", vale_hoja: "vale_hoja" };
 
@@ -3475,7 +3577,6 @@ async function pintarPasoGde() {
   const referencias = Object.fromEntries((textos.referencias || []).map((x) => [x.clave, x.referencia]));
   const remitos = exp.datos.remitos.filter((x) => !x.es_equipo_comodato);
   const tarjetas = [
-    tarjetaGde("Carátula", null, entradaGde("gde-caratula", "N° GDE de la carátula", gde.caratula)),
     tarjetaGde("Factura", referencias.factura, entradaGde("gde-factura", "N° GDE", gde.factura)),
     tarjetaGde("Carga en SII", referencias.sii, entradaGde("gde-sii", "N° GDE", gde.sii)),
     tarjetaGde("PDF de la OC", null, entradaGde("gde-oc_pdf", "N° GDE (vacío = el de la OC)", gde.oc_pdf)),
@@ -3497,10 +3598,13 @@ async function pintarPasoGde() {
       el("div", {}, bloqueTexto("Constancia de recepción de comodato", textos.constancia_comodato.cuerpo, true),
         entradaGde("gde-constancia", "N° GDE", gde.constancia))));
   }
+  const aclaraciones = editorAclaraciones("gde-aclaracion", gde.aclaraciones);
+  tarjetas.push(tarjetaGde("Aclaraciones", null, aclaraciones.nodo));
   const guardar = (e) => {
     e.preventDefault();
     const nuevo = {};
-    for (const clave of ["caratula", "factura", "sii", "oc_pdf", "remito_equipo", "vale_hoja", "constancia"]) {
+    nuevo.aclaraciones = aclaraciones.leer();
+    for (const clave of ["factura", "sii", "oc_pdf", "remito_equipo", "vale_hoja", "constancia"]) {
       const campo = document.getElementById("gde-" + clave);
       if (campo) nuevo[clave] = campo.value.trim();
     }
@@ -3918,7 +4022,7 @@ function ifCorto(numero) {
 }
 
 const COLUMNAS_IF = [["factura", "IF factura"], ["sii", "IF SII"], ["remitos", "IF remitos"], ["cv", "IF CV"], ["vale_hoja", "IF vale / hoja"],
-  ["autorizacion", "IF autoriz."], ["contabilizacion", "IF contab."]];
+  ["autorizacion", "IF autoriz."], ["contabilizacion", "IF contab."], ["aclaraciones", "Aclar."]];
 const NOMBRES_IF = { factura: "factura", sii: "carga en SII", remitos: "remitos", remito_equipo: "remito del equipo",
   cv: "certificado de validación", vale_hoja: "vale / hoja de entrada", autorizacion: "autorización de pago",
   contabilizacion: "constancia de contabilización" };
@@ -4034,7 +4138,10 @@ function tablaIfEntrega(entrega, abierta) {
       el("td", {}, ifCorto(gde.expediente)),
       ...COLUMNAS_IF.map(([clave]) => el("td", {}, clave === "remitos"
         ? el("span", { clase: remitosIf === x.remitos.length ? "" : "texto-suave", texto: remitosIf + " / " + x.remitos.length })
-        : ifCorto(gde[clave]))),
+        : clave === "aclaraciones"
+          ? el("span", { clase: (gde.aclaraciones || []).length ? "numero" : "texto-suave", title: (gde.aclaraciones || []).join("\n"),
+            texto: (gde.aclaraciones || []).length ? String(gde.aclaraciones.length) : "—" })
+          : ifCorto(gde[clave]))),
       el("td", {}, el("span", { clase: "pastilla pastilla-" + (TONO_ESTADO[x.estado] || "neutra"), texto: ESTADOS_TEXTO[x.estado] || x.estado })),
       el("td", {}, celdaPase(x)),
       el("td", {}, botonLapiz("Cargar los IF del expediente " + x.id, () => { entEstado.editando = editando ? null : x.id; abrirEntrega(entEstado.abierta); }),
@@ -4062,6 +4169,7 @@ function editorIf(x) {
     entradaGde(id("autorizacion"), "Autorización de pago", gde.autorizacion),
     entradaGde(id("contabilizacion"), "Constancia de contabilización", gde.contabilizacion),
   ];
+  const aclaraciones = editorAclaraciones(id("aclaracion"), gde.aclaraciones);
   return el("form", { clase: "formulario editor-fila", novalidate: true, onsubmit: (e) => {
     e.preventDefault();
     const valor = (clave) => (document.getElementById(id(clave)) || { value: "" }).value.trim();
@@ -4070,11 +4178,13 @@ function editorIf(x) {
     if (x.remito_equipo) nuevo.remito_equipo = valor("remito_equipo");
     nuevo.remitos = {};
     x.remitos.forEach((n, i) => { const v = valor("remito-" + i); if (v) nuevo.remitos[n] = v; });
+    nuevo.aclaraciones = aclaraciones.leer();
     tramitarDesdeEntrega(x, "gde_fila", { gde: nuevo }, "IF del expediente " + x.id + " guardados.");
   } },
   el("p", { clase: "texto-suave", texto: "Expediente " + x.id + " · " + (x.razon_social || "") + " · EX " + ((x.gde || {}).expediente || "—")
     + ". Con el N° de la autorización firmada queda «Firmado»." }),
   el("div", { clase: "grilla-if" }, ...campos),
+  el("h4", { texto: "Aclaraciones" }), aclaraciones.nodo,
   el("div", { clase: "acciones" }, el("button", { type: "submit", texto: "Guardar" }),
     el("button", { type: "button", clase: "secundario", texto: "Cancelar", onclick: () => { entEstado.editando = null; abrirEntrega(entEstado.abierta); } })));
 }

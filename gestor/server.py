@@ -10,6 +10,8 @@ import re
 import unicodedata
 import socket
 import sqlite3
+import subprocess
+import sys
 import threading
 import urllib.request
 from urllib.parse import parse_qs, quote, urlsplit
@@ -24,6 +26,7 @@ ESTATICOS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/icono.svg": ("icono.svg", "image/svg+xml"),
     # Fuente Inter (OFL, ver web/fuentes/LICENSE-Inter.txt) guardada en la app: se ve igual sin internet.
     "/fuentes/inter.woff2": ("fuentes/inter.woff2", "font/woff2"),
 }
@@ -667,6 +670,32 @@ def expediente_reanudar(h, m, cuerpo):
     return 200, _ok(negocio.reanudar_expediente(h.conexion(), m.group("id"), leer_json(h, cuerpo).get("version")))
 
 
+def abrir_en_explorador(ruta):
+    """Abre la carpeta en el explorador de archivos de esta PC (el programa corre en la PC de la usuaria)."""
+    if hasattr(os, "startfile"):
+        os.startfile(ruta)  # Windows
+    else:
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", ruta])
+
+
+def expediente_carpeta(h, m, cuerpo):
+    datos = leer_json(h, cuerpo)
+    return 200, _ok(negocio.guardar_carpeta(h.conexion(), m.group("id"), datos.get("version"), datos.get("carpeta")))
+
+
+def expediente_carpeta_pdfs(h, m, cuerpo):
+    return 200, _ok({"archivos": negocio.pdfs_de_carpeta(h.conexion(), m.group("id"))})
+
+
+def expediente_carpeta_abrir(h, m, cuerpo):
+    ruta = negocio.carpeta_para_abrir(h.conexion(), m.group("id"))
+    try:
+        abrir_en_explorador(ruta)
+    except OSError as error:
+        raise negocio.ErrorNegocio("No se pudo abrir la carpeta %s: %s" % (ruta, error.strerror or error)) from None
+    return 200, _ok({"carpeta": ruta})
+
+
 def expediente_tramite_textos(h, m, cuerpo):
     return 200, _ok(negocio.textos_del_tramite(h.conexion(), m.group("id")))
 
@@ -697,6 +726,14 @@ def comprobantes_analizar(h, m, cuerpo):
 def _texto_pdf_de_pedido(h, cuerpo, que):
     """(nombre, texto) del PDF subido en `archivo` (o del texto pegado en `texto`)."""
     campos, archivos = leer_multipart(h, cuerpo)
+    if campos.get("archivo_carpeta") and campos.get("expediente"):
+        # Un PDF de la carpeta de la documentación del expediente (se lee en esta PC, sin subirlo).
+        nombre = campos["archivo_carpeta"]
+        contenido = negocio.pdf_de_carpeta(h.conexion(), campos["expediente"], nombre)
+        try:
+            return nombre, pdf_texto.texto_de_pdf(contenido)
+        except pdf_texto.PdfError as error:
+            raise ErrorHTTP(422, "negocio", str(error)) from None
     if archivos.get("archivo") and archivos["archivo"][1]:
         nombre, contenido = archivos["archivo"]
         try:
@@ -809,6 +846,9 @@ RUTAS = [
     ("PUT", re.compile(r"/api/expedientes/(?P<id>\d+)/gde"), expediente_gde),
     ("POST", re.compile(r"/api/expedientes/(?P<id>\d+)/tramite"), expediente_tramite),
     ("GET", re.compile(r"/api/expedientes/(?P<id>\d+)/tramite"), expediente_tramite_textos),
+    ("PUT", re.compile(r"/api/expedientes/(?P<id>\d+)/carpeta"), expediente_carpeta),
+    ("POST", re.compile(r"/api/expedientes/(?P<id>\d+)/carpeta/abrir"), expediente_carpeta_abrir),
+    ("GET", re.compile(r"/api/expedientes/(?P<id>\d+)/carpeta/pdfs"), expediente_carpeta_pdfs),
     ("PUT", re.compile(r"/api/expedientes/(?P<id>\d+)/consumo-manual"), expediente_consumo_manual),
     ("PUT", re.compile(r"/api/expedientes/(?P<id>\d+)/centralizada"), expediente_centralizada),
     ("GET", re.compile(r"/api/centralizadas/tablero"), centralizadas_tablero),

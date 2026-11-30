@@ -83,3 +83,25 @@ class PruebaTramite(ayudas.CasoConServidor):
         textos = resp.json()["datos"]
         self.assertIn("caratula_error", textos)
         self.assertIn("factura_sap_error", textos)
+
+
+class PruebaAclaraciones(ayudas.CasoConServidor):
+    """Carga en GDE: hasta 5 aclaraciones (IF o PV) al final."""
+
+    def setUp(self):
+        super().setUp()
+        self.con = db.conectar(self.entorno.ruta_base)
+        self.addCleanup(self.con.close)
+        self.exp = datos_prueba.armar_expediente_efia(self.con)
+
+    def _gde(self, aclaraciones):
+        return self.servidor.post("/api/expedientes/%d/tramite" % self.exp["id"],
+                                  {"version": self.exp["version"], "accion": "gde", "gde": {"aclaraciones": aclaraciones}})
+
+    def test_hasta_cinco_if_o_pv(self):
+        resp = self._gde(["IF-2026-10000001-INSSJP-GESP#INSSJP", "", "pv-2026-10000002-inssjp-gesp#inssjp"])
+        self.assertEqual(resp.estado, 200, resp.texto())
+        self.assertEqual(resp.json()["datos"]["datos"]["gde"]["aclaraciones"],
+                         ["IF-2026-10000001-INSSJP-GESP#INSSJP", "PV-2026-10000002-INSSJP-GESP#INSSJP"])
+        self.assertEqual(self._gde(["IF-2026-1000000%d-INSSJP-GESP#INSSJP" % n for n in range(6)]).estado, 400)
+        self.assertEqual(self._gde(["NO-2026-10000001-INSSJP-GESP#INSSJP"]).estado, 400)

@@ -17,6 +17,13 @@ usuarias comparten la misma base. No necesita internet.
 4. Para cerrarlo: Configuración → **Cerrar programa**. Cerrar la pestaña no lo apaga.
 5. El selector de efector (HBI, CASPH o Ambos), arriba, filtra todas las pantallas.
 
+### Acceso directo en el escritorio, con el ícono del programa
+
+1. Clic derecho en `Iniciar.bat` → **Mostrar más opciones** (Windows 11) → **Enviar a** → **Escritorio (crear acceso directo)**.
+2. En el escritorio, clic derecho en el acceso directo → **Propiedades** → **Cambiar icono…** → **Examinar…** y elegir
+   `icono.ico`, en la carpeta del programa → **Aceptar** → **Aceptar**.
+3. Si querés, renombralo «Gestor de expedientes».
+
 ## Dónde está la base
 
 - La base es un único archivo SQLite. Por defecto `datos/expedientes.db`, dentro de la carpeta del programa.

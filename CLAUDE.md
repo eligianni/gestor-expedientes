@@ -74,6 +74,7 @@ en `finally`. Textos: `negocio.contexto_textos` → `gestor/textos.py` (puro) �
 | Migración del seguimiento en Excel | `gestor/migracion.py` (NUMERACIÓN + solapa HBI 20252026 → expedientes, entregas) |
 | Pantalla Tablas y su Excel | `gestor/tablas.py` (columnas por tabla) + `web/app.js` (filtros, orden, vistas) |
 | Identidad de la app | `gestor/__init__.py` → `APP_ID = "gestor-expedientes"`, `__version__ = "0.1.0"` |
+| Ícono | `web/icono.svg` (pestaña y encabezado, en `ESTATICOS`) y `icono.ico` en la raíz (acceso directo de Windows; PNG de 16 a 256 px) |
 
 ## Code rules
 
@@ -247,6 +248,17 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   `<clave>_error`). Correctivo, eventual y centralizada siguen con su asistente. La entrega acepta FIRMADO o COMPLETO
   (`ESTADOS_PARA_ENTREGA`) y se envía cuando todos tienen el pase. Los parámetros nuevos se siembran con
   `negocio.PARAMETROS_POR_DEFECTO` al arrancar (no se toca `config.json`).
+- Carpeta de la documentación: `datos.carpeta` del expediente (`negocio.guardar_carpeta`, `PUT .../carpeta`; saca las
+  comillas de «Copiar como ruta»). «Abrir carpeta» → `POST .../carpeta/abrir`: `negocio.carpeta_para_abrir` (422 si no
+  existe en esta PC) y `server.abrir_en_explorador` (`os.startfile` en Windows). Va arriba del asistente (`pintarCarpeta`).
+  En el paso de factura y SII, si hay carpeta, dos listas con sus PDF (`GET .../carpeta/pdfs` → `negocio.pdfs_de_carpeta`,
+  carpeta y subcarpetas directas; preelige «fc/factura» y «sii» por el nombre): el elegido se lee sin subirlo
+  (multipart con `expediente` + `archivo_carpeta` en las mismas rutas `/api/comprobantes/*-pdf`, `negocio.pdf_de_carpeta`
+  solo acepta archivos de esa lista). El navegador no deja abrir «Elegir archivo» en una carpeta dada.
+- Carga en GDE (paso 7 del trámite): sin carátula (su número lo pone GDE al crear el expediente; el EX va en la
+  caratulación). Al final, «Aclaraciones»: hasta `negocio.MAX_ACLARACIONES` (5) números IF o PV en `gde.aclaraciones`
+  (lista; `negocio._aclaraciones`). Igual en el editor de la fila de la entrega (columna «Aclar.») y en el paso
+  «Documentos» del asistente clásico (que conserva la carátula guardada); el editor es `editorAclaraciones` en `app.js`.
 - Los expedientes no se borran: «Anular expediente» (arriba del asistente, `abrirDialogoAnular`) pide un motivo y llama a
   `POST /api/expedientes/<id>/anular`; queda ANULADO y deja de contar para consumo y controles.
 - Consumo a mano: meses ya facturados sin remitos → `datos.consumo_manual` del expediente
