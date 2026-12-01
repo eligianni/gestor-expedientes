@@ -143,3 +143,34 @@ class PruebaCentralizadaNoEsComun(ayudas.CasoConServidor):
         exp = self.servidor.put("/api/expedientes/%d/centralizada" % exp["id"], {"version": exp["version"], "centralizada": {
             "numero_cv": "IF-2026-12345678-INSSJP-GESP#INSSJP", "numero_nota": "", "fecha_envio": None}}).json()["datos"]
         self.assertEqual(exp["datos"]["centralizada"]["documentos"]["Remito"], True)
+
+
+class PruebaConvertirTodas(ayudas.CasoConServidor):
+    """Los comunes de OC centralizadas se listan, salen en Inicio y se pasan todos juntos a validación."""
+
+    def setUp(self):
+        super().setUp()
+        self.con = db.conectar(self.entorno.ruta_base)
+        self.addCleanup(self.con.close)
+        datos = _oc("4500000301", [{"pos": 1, "descripcion": "X", "cantidad": "1", "unidad": "UN", "precio_centavos": 1}])
+        datos["centralizada"] = 0  # no marcada: es centralizada por el centro 0010 del renglón
+        negocio.crear_oc_manual(self.con, datos)
+        with db.transaccion(self.con):
+            self.con.execute("UPDATE renglon SET crudo = ? WHERE oc = '4500000301'", ('{"Centro": "0010"}',))
+            self.ids = [db.insertar(self.con, "expediente", {
+                "tipo": "COMUN", "efector": "HBI", "oc": "4500000301", "sap": "900002", "estado": "BORRADOR",
+                "datos": '{"historial": []}', "factura": "", "creado": "2026-12-01", "actualizado": "2026-12-01",
+                "usuario": "x", "periodo": periodo}) for periodo in ("2026-03", "2026-04")]
+
+    def test_listar_alertar_y_convertir(self):
+        lista = self.servidor.get("/api/centralizadas/comunes").json()["datos"]
+        self.assertEqual(sorted(x["id"] for x in lista), self.ids)
+        alertas = [a for a in negocio.alertas(self.con) if a["tipo"] == "comunes_de_centralizadas"]
+        self.assertEqual(len(alertas), 1)
+        resp = self.servidor.post("/api/centralizadas/comunes/convertir", {})
+        self.assertEqual(resp.estado, 200, resp.texto())
+        self.assertEqual(resp.json()["datos"]["convertidos"], 2)
+        tipos = {r[0] for r in self.con.execute("SELECT tipo FROM expediente")}
+        self.assertEqual(tipos, {"CENTRALIZADA"})
+        self.assertEqual(db.leer_fila(self.con, "oc", {"numero": "4500000301"})["centralizada"], 1)
+        self.assertEqual(self.servidor.get("/api/centralizadas/comunes").json()["datos"], [])

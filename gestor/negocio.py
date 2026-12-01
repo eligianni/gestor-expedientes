@@ -2755,6 +2755,12 @@ def alertas(con, hoy=None, integridad_ok=True):
     lista.extend(_alertas_oc(con, hoy))
     lista.extend(_alertas_expedientes(con, hoy))
     lista.extend(_alertas_comunicaciones(con, hoy))
+    comunes = comunes_de_centralizadas(con)
+    if comunes:
+        lista.append(_alerta("comunes_de_centralizadas", 2,
+                             "%d expediente%s de OC centralizadas %s como común: pasal%s a validación centralizada en Centralizadas."
+                             % (len(comunes), "" if len(comunes) == 1 else "s", "está" if len(comunes) == 1 else "están",
+                                "o" if len(comunes) == 1 else "os"), fecha=util.iso(hoy)))
     if 1 <= dia_habil_del_mes(hoy) <= 5:
         lista.append(_alerta("informe_correctivos", 2, MENSAJE_INFORME_CORRECTIVOS, fecha=util.iso(hoy)))
     lista.sort(key=lambda a: (a["urgencia"], a["tipo"] != "base_con_errores", a["fecha"], a["oc"] or "",
@@ -3060,7 +3066,44 @@ def convertir_a_centralizada(con, id_expediente, version):
             desde, hasta = limites_centralizada(oc, actual["periodo"])
             columnas.update(periodo_desde=util.iso(desde), periodo_hasta=util.iso(hasta), periodo_manual=1)
         db.actualizar_con_version(con, "expediente", {"id": actual["id"]}, version, columnas)
+        if not oc.get("centralizada"):
+            # Así la OC aparece en el tablero y en la lista de cada efector, y no se vuelve a crear como común.
+            db.actualizar_con_version(con, "oc", {"numero": oc["numero"]}, oc["version"], {"centralizada": 1})
     return obtener_expediente(con, id_expediente)
+
+
+def comunes_de_centralizadas(con, efector=None):
+    """Expedientes comunes (no anulados) de OC centralizadas: deberían ser validaciones. `convertible` si no tienen factura."""
+    sql = ("SELECT e.id, e.efector, e.oc, e.periodo, e.estado, e.factura, e.version, p.razon_social FROM expediente e "
+           "LEFT JOIN proveedor p ON p.sap = e.sap WHERE e.tipo = 'COMUN' AND e.estado <> 'ANULADO' AND e.oc IS NOT NULL")
+    valores = []
+    if efector in EFECTORES:
+        sql += " AND e.efector = ?"
+        valores.append(efector)
+    cache = {}
+    resultado = []
+    for fila in con.execute(sql + " ORDER BY e.oc, e.periodo, e.id", valores).fetchall():
+        fila = dict(fila)
+        if fila["oc"] not in cache:
+            cache[fila["oc"]] = oc_es_centralizada(con, db.leer_fila(con, "oc", {"numero": fila["oc"]}))
+        if cache[fila["oc"]]:
+            fila["razon_social"] = fila["razon_social"] or ""
+            fila["convertible"] = not fila["factura"] and fila["estado"] in ("BORRADOR", "CONTROLADO")
+            resultado.append(fila)
+    return resultado
+
+
+def convertir_comunes_de_centralizadas(con, efector=None):
+    """Pasa a validación centralizada todos los convertibles (cada uno con su versión y su evento)."""
+    convertidos, pendientes = [], []
+    for fila in comunes_de_centralizadas(con, efector):
+        if not fila["convertible"]:
+            pendientes.append(fila["id"])
+            continue
+        actual = _leer_expediente(con, fila["id"])
+        convertir_a_centralizada(con, fila["id"], actual["version"])
+        convertidos.append(fila["id"])
+    return {"convertidos": len(convertidos), "ids": convertidos, "sin_convertir": pendientes}
 # Estados de una validación centralizada: en curso (remitos y CV), CV firmado (IF cargado), validado (nota enviada).
 ESTADOS_CENTRALIZADA = ("BORRADOR", "CONTROLADO", "EN_FIRMA", "FIRMADO", "ENVIADO")
 

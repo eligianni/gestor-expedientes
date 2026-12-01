@@ -240,6 +240,10 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   remitos y CV → CV firmado → documentación respaldatoria (`pintarPasoDocumentacionCentral`: la lista sale de
   `oc.doc_requerida_central`, editable en la OC; lo reunido en `datos.centralizada.documentos`, solo si hay algo
   marcado) → Nota a Central.
+  Todos los comunes de OC centralizadas se ven en Centralizadas (`GET /api/centralizadas/comunes` →
+  `negocio.comunes_de_centralizadas`; aviso en Inicio `comunes_de_centralizadas`) y se pasan juntos
+  (`POST .../comunes/convertir`; los que tienen factura o están avanzados quedan para anular). Al convertir, la OC queda
+  con `centralizada = 1` (así aparece en el tablero).
 - Entregas: clic en la fila abre la tramitación de la entrega (pantalla, no ventana: `abrirEntrega` en `#entrega-detalle`,
   `GET /api/entregas/<id>/tramitacion` → `negocio.tramitacion_entrega`) con dos solapas: «Expedientes» (IF por fila con
   el lápiz → `editorIf`, acción `gde_fila` de `negocio.tramitar`, que con la autorización pasa a FIRMADO; casilla de pase

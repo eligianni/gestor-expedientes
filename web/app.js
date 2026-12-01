@@ -265,7 +265,10 @@ async function cargarInicio() {
 function itemAlerta(alerta) {
   const [icono, palabra] = URGENCIAS[alerta.urgencia] || ["●", "Para mirar"];
   const acciones = [];
-  if (alerta.tipo === "comunicacion_sin_responder") {
+  if (alerta.tipo === "comunes_de_centralizadas") {
+    acciones.push(el("button", { type: "button", clase: "secundario", texto: "Ir a Centralizadas",
+      onclick: () => mostrarPantalla("pantalla-centralizadas", true) }));
+  } else if (alerta.tipo === "comunicacion_sin_responder") {
     acciones.push(el("button", { type: "button", clase: "secundario", texto: alerta.expediente_id ? "Responder" : "Ver comunicaciones",
       onclick: () => (alerta.expediente_id ? irAExpedienteComunicaciones(alerta.expediente_id)
         : (comEstado.filtro = "PENDIENTE", mostrarPantalla("pantalla-comunicaciones", true))) }));
@@ -4782,7 +4785,37 @@ const ESTADOS_TABLERO = {
 };
 
 /** Tablero: una fila por OC centralizada y efector, un mes por columna con el estado de su validación. */
+/** Expedientes comunes de OC centralizadas (creados como si fueran de pago): se listan y se pasan todos a validación. */
+async function pintarComunesDeCentralizadas() {
+  const contenedor = document.getElementById("centralizadas-comunes");
+  const parametros = new URLSearchParams();
+  if (estado.efector !== "Ambos") parametros.set("efector", estado.efector);
+  const lista = await api("GET", "/api/centralizadas/comunes?" + parametros.toString());
+  if (!lista || !lista.length) { vaciar(contenedor); return; }
+  const convertibles = lista.filter((x) => x.convertible).length;
+  vaciar(contenedor, el("div", { clase: "panel" },
+    el("div", { clase: "mensaje mensaje-aviso" }, el("p", { texto: lista.length + (lista.length === 1 ? " expediente de una OC centralizada está"
+      : " expedientes de OC centralizadas están") + " como expediente común (con factura, caratulación y SAP). Las centralizadas solo "
+      + "llevan remitos, certificado, documentación respaldatoria y la Nota a Central." })),
+    tabla(["N°", "Proveedor", "OC", "Período", "Estado", ""], lista.map((x) => [String(x.id), x.razon_social, x.oc, x.periodo || "—",
+      ESTADOS_TEXTO[x.estado] || x.estado, x.convertible ? "Se pasa" : "Tiene factura o está avanzado: anulalo y creá la validación"])),
+    convertibles ? el("div", { clase: "acciones" }, el("button", { type: "button",
+      texto: "Pasar " + (convertibles === 1 ? "el expediente" : "los " + convertibles + " expedientes") + " a validación centralizada",
+      onclick: async () => {
+        if (!window.confirm("¿Pasar " + convertibles + " expediente(s) a validación centralizada? Se conservan remitos y período.")) return;
+        limpiarAvisos();
+        const resultado = await api("POST", "/api/centralizadas/comunes/convertir?" + parametros.toString(), {});
+        if (!resultado) return;
+        mostrarAviso(resultado.convertidos + (resultado.convertidos === 1 ? " expediente pasó" : " expedientes pasaron")
+          + " a validación centralizada." + (resultado.sin_convertir.length ? " Quedan " + resultado.sin_convertir.length
+          + " con factura: anulalos y creá la validación desde el tablero." : ""), "exito");
+        cargarCentralizadas();
+        actualizarContadores();
+      } })) : null));
+}
+
 async function cargarCentralizadas() {
+  pintarComunesDeCentralizadas();
   const destino = document.getElementById("centralizadas-tabla");
   const anio = document.getElementById("central-anio").value.trim();
   if (!/^\d{4}$/.test(anio)) { mostrarAviso("El año debe tener 4 dígitos (por ejemplo 2026).", "error"); return; }
