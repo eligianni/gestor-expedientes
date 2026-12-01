@@ -1990,10 +1990,11 @@ function abrirDialogoAnular() {
   const anterior = document.getElementById("dialogo-anular");
   if (anterior) anterior.remove();
   const motivo = el("textarea", { id: "anular-motivo", rows: "3" });
-  const confirmar = el("button", { type: "button", clase: "boton-peligro-lleno", texto: "Anular expediente " + exp.id });
+  const cosa = exp.tipo === "CENTRALIZADA" ? "validación" : "expediente";
+  const confirmar = el("button", { type: "button", clase: "boton-peligro-lleno", texto: "Anular " + cosa + " " + exp.id });
   const dialogo = el("dialog", { id: "dialogo-anular", clase: "dialogo dialogo-mediano", "aria-labelledby": "anular-titulo" },
     el("div", { clase: "dialogo-encabezado" },
-      el("h2", { id: "anular-titulo", texto: "Anular el expediente " + exp.id }),
+      el("h2", { id: "anular-titulo", texto: "Anular " + (cosa === "validación" ? "la validación " : "el expediente ") + exp.id }),
       el("p", { clase: "texto-suave", texto: "No se borra: queda en estado «Anulado» con el motivo, deja de contar para el consumo "
         + "de la OC y para los controles de factura repetida, y se puede consultar igual." })),
     el("div", { clase: "campo campo-ancho" },
@@ -2100,6 +2101,9 @@ function pintarEncabezadoAsistente() {
     return;
   }
   const central = exp.tipo === "CENTRALIZADA";
+  // Una validación centralizada no es un expediente: se valida y se manda la Nota a Central.
+  document.getElementById("asistente-volver").textContent = central ? "‹ Volver a Centralizadas" : "‹ Volver a la lista";
+  document.getElementById("asistente-anular").textContent = central ? "Anular validación…" : "Anular expediente…";
   document.getElementById("asistente-avatar").textContent = iniciales(exp.razon_social);
   titulo.replaceChildren(document.createTextNode(exp.razon_social || "Sin proveedor"), " ",
     exp.instancia && !central ? pastillaInstancia(exp.instancia)
