@@ -247,6 +247,7 @@ def listar_oc(con, efector=None, texto="", incluir_excluidas=False):
     for f in filas:
         f["renglones_otro_centro"] = otros.get(f["numero"], 0)
         f["pdf_cargado"] = f["numero"] in con_pdf
+        f["cerrada"] = oc_cerrada(con, f)
     buscado = util.normalizar_texto(texto or "")
     if buscado:
         filas = [
@@ -314,6 +315,7 @@ def ficha_oc(con, numero):
         )
     ]
     oc["efectores"] = efectores_de_oc(con, oc)
+    oc["cerrada"] = oc_cerrada(con, oc)
     return {"oc": oc, "proveedor": proveedor, "renglones": renglones, "expedientes": expedientes,
             "pdf_oc": ultimo_pdf_oc(con, oc["numero"])}
 
@@ -1545,6 +1547,19 @@ def _consumo(con, oc, efector=None):
     return filas
 
 
+def oc_cerrada(con, oc, efector=None):
+    """La OC terminó: cerrada en SAP, o todos sus renglones con cantidad consumidos (saldo 0). Con `efector` (centralizada),
+    lo de ese efector. Una OC cerrada no reclama meses sin validar ni avisa que vence o se agota."""
+    if oc.get("cerrada_sap"):
+        return True
+    filas = [f for f in _consumo(con, oc, efector) if _cantidad(f["cantidad_oc"]) > 0]
+    return bool(filas) and all(f["agotado"] for f in filas)
+
+
+# Estados de un mes sin validación que dejan de reclamarse cuando la OC está cerrada.
+_ESTADOS_QUE_RECLAMAN = ("atrasado", "pendiente_en_plazo", "pendiente", "sin_iniciar")
+
+
 def consumo_por_renglon(con, oc):
     """Cantidad de la OC, consumo previo, validado, saldo, ideal por mes y alerta de agotamiento por renglón."""
     if not isinstance(oc, dict):
@@ -2606,10 +2621,15 @@ def calendario(con, anio, efector=None, tipo=None, sap=None, hoy=None):
         ]
         if all(c["estado"] == "fuera" for c in celdas):
             continue
+        cerrada = oc_cerrada(con, oc)
+        if cerrada:  # consumida: los meses sin validar ya no hacen falta
+            for c in celdas:
+                if c["estado"] in _ESTADOS_QUE_RECLAMAN:
+                    c.update(estado="fuera", letra=ESTADOS_CALENDARIO["fuera"])
         filas.append({
             "oc": oc["numero"], "efector": oc["efector"], "sap": oc["sap"], "razon_social": oc["razon_social"],
             "objeto": oc["objeto"], "tipo": oc["tipo"], "vig_desde": oc["vig_desde"], "vig_hasta": fin,
-            "vence_pronto": 0 <= (vig_fin - hoy).days <= dias_aviso,
+            "vence_pronto": not cerrada and 0 <= (vig_fin - hoy).days <= dias_aviso, "cerrada": cerrada,
             "celdas": celdas,
         })
     return {"anio": anio, "hoy": util.iso(hoy), "estados": ESTADOS_CALENDARIO, "filas": filas}
@@ -2683,6 +2703,8 @@ def _alertas_calendario(con, hoy):
 def _alertas_oc(con, hoy):
     alertas = []
     for oc in _oc_activas(con, hoy):
+        if oc_cerrada(con, oc):
+            continue
         agotandose = [r for r in _consumo(con, oc) if r["por_agotarse"]]
         if agotandose:
             alertas.append(_alerta(
@@ -3246,6 +3268,7 @@ def tablero_centralizadas(con, anio, efector=None, hoy=None):
             if efector in EFECTORES and ef != efector:
                 continue
             celdas = []
+            cerrada = oc_cerrada(con, oc, ef)
             for mes in range(1, 13):
                 periodo = "%04d-%02d" % (anio, mes)
                 exp = validaciones.get((oc["numero"], ef, periodo))
@@ -3264,11 +3287,13 @@ def tablero_centralizadas(con, anio, efector=None, hoy=None):
                     else:
                         estado = "atrasado"
                 central = (_datos_de(exp).get("centralizada") or {}) if exp else {}
+                if cerrada and estado in _ESTADOS_QUE_RECLAMAN:
+                    estado = "fuera"  # la parte del efector ya se consumió: no hace falta validar más meses
                 celdas.append({"periodo": periodo, "estado": estado, "expediente_id": exp["id"] if exp else None,
                                "numero_cv": central.get("numero_cv") or "", "numero_nota": central.get("numero_nota") or "",
                                "fecha_envio": central.get("fecha_envio") or ""})
             filas.append({"oc": oc["numero"], "efector": ef, "razon_social": oc.get("razon_social") or "",
-                          "objeto": oc.get("objeto") or "", "celdas": celdas})
+                          "objeto": oc.get("objeto") or "", "celdas": celdas, "cerrada": cerrada})
     return {"anio": anio, "filas": filas}
 
 

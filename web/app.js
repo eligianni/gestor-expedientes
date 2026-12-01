@@ -682,6 +682,7 @@ function observacionesOC(oc) {
   }
   if (oc.origen === "MANUAL") etiqueta("Manual", "neutra", "Cargada a mano o desde su PDF");
   if (oc.cerrada_sap) etiqueta("Cerrada en SAP", "neutra");
+  else if (oc.cerrada) etiqueta("Cerrada · consumida", "exito", "Todos los renglones ya se consumieron: no hay meses por validar");
   if (oc.excluida) etiqueta("Excluida", "error");
   return etiquetas.length ? el("div", { clase: "etiquetas" }, ...etiquetas) : "—";
 }
@@ -4174,6 +4175,7 @@ async function pedirCalendario() {
     el("th", { scope: "row", clase: "cal-oc" },
       el("span", { clase: "numero", texto: fila.oc }),
       fila.vence_pronto ? el("span", { clase: "cal-aviso-vence", texto: " ! vence el " + fila.vig_hasta }) : null,
+      fila.cerrada ? el("span", { clase: "pastilla pastilla-exito", texto: "Cerrada · consumida" }) : null,
       el("br"),
       el("span", { clase: "texto-suave", texto: fila.razon_social + (fila.objeto ? " — " + fila.objeto : "") })),
     ...fila.celdas.map((celda, i) => celdaCalendario(fila, celda, i, datos.anio))));
@@ -4837,7 +4839,8 @@ async function cargarCentralizadas() {
   const filas = datos.filas.map((f) => el("tr", {},
     el("th", { scope: "row", clase: "izq" },
       el("button", { type: "button", clase: "enlace", texto: "OC " + f.oc, onclick: () => irAOC(f.oc) }),
-      el("span", { clase: "texto-suave", texto: " · " + f.razon_social })),
+      el("span", { clase: "texto-suave", texto: " · " + f.razon_social }),
+      f.cerrada ? el("span", { clase: "pastilla pastilla-exito", texto: "Cerrada · consumida" }) : null),
     el("td", {}, el("span", { clase: "pastilla pastilla-neutra", texto: f.efector })),
     ...f.celdas.map((c) => {
       const [letra, texto, tono] = ESTADOS_TABLERO[c.estado] || ["?", c.estado, "neutra"];

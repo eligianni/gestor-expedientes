@@ -299,6 +299,10 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   `app.js`: `pintarEncabezadoAsistente` (tarjetas, detalles, solapas Trámite/Comunicaciones/Historial con
   `mostrarSolapa`), `panelComunicaciones` (también en Proveedores, Comunicaciones e Inicio), `VISTAS_EXPEDIENTES`,
   `actualizarContadores` (`apiSilenciosa`: `api()` sin avisos) y `buscarGlobal` (N° de expediente, OC 45…, o proveedor).
+- OC cerrada (`negocio.oc_cerrada`): cerrada en SAP, o todos sus renglones con cantidad consumidos (saldo 0; en
+  centralizadas, por efector). No reclama meses sin validar (calendario y tablero pasan esos meses a «fuera»), no avisa
+  que vence ni que se agota, y se marca «Cerrada · consumida» en la lista y la ficha de la OC, el calendario y el tablero
+  (`cerrada` en `listar_oc`, `ficha_oc`, `calendario` y `tablero_centralizadas`).
 - Los expedientes no se borran: «Anular expediente» (arriba del asistente, `abrirDialogoAnular`) pide un motivo y llama a
   `POST /api/expedientes/<id>/anular`; queda ANULADO y deja de contar para consumo y controles.
 - Consumo a mano: meses ya facturados sin remitos → `datos.consumo_manual` del expediente
