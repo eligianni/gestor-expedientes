@@ -11,30 +11,45 @@
 <body>
   <a class="saltar" href="#contenido">Saltar al contenido</a>
 
-  <header class="encabezado">
-    <p class="encabezado-titulo">Gestor de expedientes de pago</p>
-    <label class="encabezado-efector" for="selector-efector">Efector
-      <select id="selector-efector">
-        <option value="HBI">HBI</option>
-        <option value="CASPH">CASPH</option>
-        <option value="Ambos">Ambos</option>
-      </select>
-    </label>
-  </header>
-
   <div class="marco">
     <nav class="menu" aria-label="Pantallas">
+      <div class="menu-marca">
+        <span class="menu-logo" aria-hidden="true"></span>
+        <label class="menu-efector" for="selector-efector"><span class="solo-lectores">Efector</span>Gestor ·
+          <select id="selector-efector">
+            <option value="HBI">HBI</option>
+            <option value="CASPH">CASPH</option>
+            <option value="Ambos">Ambos</option>
+          </select>
+        </label>
+      </div>
+      <form class="menu-buscar" id="buscador-global" role="search" novalidate>
+        <label for="buscar-global" class="solo-lectores">Buscar</label>
+        <input id="buscar-global" type="search" autocomplete="off" placeholder="Buscar expediente, OC, proveedor…">
+        <kbd aria-hidden="true">Ctrl K</kbd>
+      </form>
       <ul>
-        <li><button type="button" data-pantalla="pantalla-inicio">Inicio</button></li>
-        <li><button type="button" data-pantalla="pantalla-calendario">Calendario</button></li>
-        <li><button type="button" data-pantalla="pantalla-oc">Órdenes de compra</button></li>
-        <li><button type="button" data-pantalla="pantalla-expedientes">Expedientes</button></li>
-        <li><button type="button" data-pantalla="pantalla-centralizadas">Centralizadas</button></li>
-        <li><button type="button" data-pantalla="pantalla-tablas">Tablas</button></li>
-        <li><button type="button" data-pantalla="pantalla-entregas">Entregas</button></li>
-        <li><button type="button" data-pantalla="pantalla-importar">Importar</button></li>
-        <li><button type="button" data-pantalla="pantalla-configuracion">Configuración</button></li>
-        <li><button type="button" data-pantalla="pantalla-ayuda">Ayuda</button></li>
+        <li><button type="button" data-pantalla="pantalla-inicio"><span class="menu-ic" aria-hidden="true">⌂</span>Inicio<span class="menu-cuenta alerta" data-contador="inicio" hidden></span></button></li>
+        <li><button type="button" data-pantalla="pantalla-calendario"><span class="menu-ic" aria-hidden="true">▦</span>Calendario</button></li>
+      </ul>
+      <p class="menu-seccion">Registros</p>
+      <ul>
+        <li><button type="button" data-pantalla="pantalla-expedientes"><span class="menu-ic" aria-hidden="true">▤</span>Expedientes<span class="menu-cuenta" data-contador="expedientes" hidden></span></button></li>
+        <li><button type="button" data-pantalla="pantalla-oc"><span class="menu-ic" aria-hidden="true">◫</span>Órdenes de compra</button></li>
+        <li><button type="button" data-pantalla="pantalla-proveedores"><span class="menu-ic" aria-hidden="true">☰</span>Proveedores</button></li>
+        <li><button type="button" data-pantalla="pantalla-entregas"><span class="menu-ic" aria-hidden="true">⇪</span>Entregas</button></li>
+        <li><button type="button" data-pantalla="pantalla-centralizadas"><span class="menu-ic" aria-hidden="true">◎</span>Centralizadas</button></li>
+      </ul>
+      <p class="menu-seccion">Seguimiento</p>
+      <ul>
+        <li><button type="button" data-pantalla="pantalla-comunicaciones"><span class="menu-ic" aria-hidden="true">✉</span>Comunicaciones<span class="menu-cuenta alerta" data-contador="comunicaciones" hidden></span></button></li>
+        <li><button type="button" data-pantalla="pantalla-tablas"><span class="menu-ic" aria-hidden="true">⊞</span>Tablas</button></li>
+      </ul>
+      <p class="menu-seccion">Sistema</p>
+      <ul>
+        <li><button type="button" data-pantalla="pantalla-importar"><span class="menu-ic" aria-hidden="true">⇣</span>Importar</button></li>
+        <li><button type="button" data-pantalla="pantalla-configuracion"><span class="menu-ic" aria-hidden="true">⚙</span>Configuración</button></li>
+        <li><button type="button" data-pantalla="pantalla-ayuda"><span class="menu-ic" aria-hidden="true">?</span>Ayuda</button></li>
       </ul>
     </nav>
 
@@ -116,30 +131,50 @@
         </div>
 
         <div id="asistente" hidden>
-          <div class="acciones">
-            <button type="button" id="asistente-volver" class="secundario">Volver a la lista</button>
-            <button type="button" id="asistente-anular" class="secundario boton-peligro" hidden>Anular expediente</button>
+          <div class="registro">
+            <div class="registro-cuerpo">
+              <div class="acciones registro-barra">
+                <button type="button" id="asistente-volver" class="secundario">‹ Volver a la lista</button>
+              </div>
+              <div class="registro-cabecera">
+                <span class="registro-avatar" id="asistente-avatar" aria-hidden="true"></span>
+                <div>
+                  <h2 id="asistente-titulo" tabindex="-1">Expediente</h2>
+                  <p id="asistente-resumen" class="texto-suave"></p>
+                </div>
+              </div>
+              <div id="asistente-tarjetas" class="tarjetas-resumen"></div>
+              <nav aria-label="Etapas del expediente">
+                <ol class="pasos" id="asistente-pasos"></ol>
+              </nav>
+              <div class="solapas-registro" role="tablist" id="asistente-solapas" aria-label="Secciones del expediente"></div>
+              <div id="asistente-tramite">
+              <div id="asistente-paso-1" class="panel paso" hidden></div>
+              <div id="asistente-paso-2" class="panel paso" hidden></div>
+              <div id="asistente-paso-3" class="panel paso" hidden></div>
+              <div id="asistente-paso-4" class="panel paso" hidden></div>
+              <div id="asistente-paso-5" class="panel paso" hidden></div>
+              <div id="asistente-paso-6" class="panel paso" hidden></div>
+              <div id="asistente-paso-7" class="panel paso" hidden></div>
+              <div id="asistente-paso-8" class="panel paso" hidden></div>
+              <div id="asistente-paso-9" class="panel paso" hidden></div>
+              <div id="asistente-paso-10" class="panel paso" hidden></div>
+              <div id="asistente-paso-11" class="panel paso" hidden></div>
+              <div id="asistente-paso-12" class="panel paso" hidden></div>
+              <div id="asistente-paso-13" class="panel paso" hidden></div>
+              <div id="asistente-paso-14" class="panel paso" hidden></div>
+              </div>
+              <div id="asistente-comunicaciones" hidden></div>
+              <div id="asistente-historial" hidden></div>
+            </div>
+            <aside class="registro-lateral" aria-label="Detalles del expediente">
+              <div id="asistente-detalles"></div>
+              <h3 class="lateral-titulo">Carpeta</h3>
+              <div id="asistente-carpeta" class="carpeta-expediente" hidden></div>
+              <div id="asistente-actividad"></div>
+              <button type="button" id="asistente-anular" class="secundario boton-peligro boton-ancho" hidden>Anular expediente…</button>
+            </aside>
           </div>
-          <h2 id="asistente-titulo" tabindex="-1">Expediente</h2>
-          <p id="asistente-resumen" class="texto-suave"></p>
-          <div id="asistente-carpeta" class="carpeta-expediente" hidden></div>
-          <nav aria-label="Pasos del expediente">
-            <ol class="pasos" id="asistente-pasos"></ol>
-          </nav>
-          <div id="asistente-paso-1" class="panel paso" hidden></div>
-          <div id="asistente-paso-2" class="panel paso" hidden></div>
-          <div id="asistente-paso-3" class="panel paso" hidden></div>
-          <div id="asistente-paso-4" class="panel paso" hidden></div>
-          <div id="asistente-paso-5" class="panel paso" hidden></div>
-          <div id="asistente-paso-6" class="panel paso" hidden></div>
-          <div id="asistente-paso-7" class="panel paso" hidden></div>
-          <div id="asistente-paso-8" class="panel paso" hidden></div>
-          <div id="asistente-paso-9" class="panel paso" hidden></div>
-          <div id="asistente-paso-10" class="panel paso" hidden></div>
-          <div id="asistente-paso-11" class="panel paso" hidden></div>
-          <div id="asistente-paso-12" class="panel paso" hidden></div>
-          <div id="asistente-paso-13" class="panel paso" hidden></div>
-          <div id="asistente-paso-14" class="panel paso" hidden></div>
         </div>
       </section>
 
@@ -176,6 +211,16 @@
           </div>
           <div id="centralizadas-botones"></div>
         </form>
+      </section>
+
+      <section aria-labelledby="titulo-proveedores" id="pantalla-proveedores" hidden>
+        <h1 id="titulo-proveedores">Proveedores</h1>
+        <div id="proveedores-contenido"></div>
+      </section>
+
+      <section aria-labelledby="titulo-comunicaciones" id="pantalla-comunicaciones" hidden>
+        <h1 id="titulo-comunicaciones">Comunicaciones</h1>
+        <div id="comunicaciones-contenido"></div>
       </section>
 
       <section id="pantalla-entregas" aria-labelledby="titulo-entregas" hidden>

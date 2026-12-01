@@ -172,6 +172,47 @@ SQLITE_MINIMA = (3, 8, 3)
 
 TABLAS = ("config", "proveedor", "oc", "renglon", "entrega", "expediente", "evento", "importacion")
 
+# Seguimiento (comunicaciones y contactos de proveedores): tablas agregadas después del esquema del blueprint. Se crean
+# con CREATE TABLE IF NOT EXISTS al arrancar, así una base existente las suma sin migración.
+ESQUEMA_SEGUIMIENTO = """
+CREATE TABLE IF NOT EXISTS comunicacion (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  expediente_id INTEGER REFERENCES expediente (id),
+  sap TEXT,
+  fecha TEXT NOT NULL,
+  via TEXT NOT NULL,
+  sentido TEXT NOT NULL CHECK (sentido IN ('ENVIADA', 'RECIBIDA')),
+  con_quien TEXT NOT NULL DEFAULT '',
+  asunto TEXT NOT NULL DEFAULT '',
+  detalle TEXT NOT NULL DEFAULT '',
+  requiere_respuesta INTEGER NOT NULL DEFAULT 0 CHECK (requiere_respuesta IN (0, 1)),
+  plazo_dias INTEGER NOT NULL DEFAULT 3,
+  estado TEXT NOT NULL CHECK (estado IN ('REGISTRADA', 'PENDIENTE', 'RESUELTA', 'ANULADA')),
+  resolucion TEXT NOT NULL DEFAULT '',
+  fecha_resuelta TEXT,
+  motivo_anulacion TEXT NOT NULL DEFAULT '',
+  usuario TEXT NOT NULL DEFAULT '',
+  creado TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS contacto (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sap TEXT NOT NULL REFERENCES proveedor (sap),
+  nombre TEXT NOT NULL,
+  cargo TEXT NOT NULL DEFAULT '',
+  email TEXT NOT NULL DEFAULT '',
+  telefono TEXT NOT NULL DEFAULT '',
+  activo INTEGER NOT NULL DEFAULT 1 CHECK (activo IN (0, 1)),
+  version INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE INDEX IF NOT EXISTS ix_comunicacion_expediente ON comunicacion (expediente_id);
+CREATE INDEX IF NOT EXISTS ix_comunicacion_estado ON comunicacion (estado, fecha);
+CREATE INDEX IF NOT EXISTS ix_contacto_sap ON contacto (sap);
+"""
+TABLAS_SEGUIMIENTO = ("comunicacion", "contacto")
+
 # Lista blanca de nombres dinámicos: se llena al inicializar con PRAGMA table_info.
 COLUMNAS = {}
 _CLAVES_PRIMARIAS = {}
@@ -213,7 +254,7 @@ def conectar(ruta):
 
 
 def _cargar_columnas(con):
-    for tabla in TABLAS:
+    for tabla in TABLAS + TABLAS_SEGUIMIENTO:
         info = con.execute("PRAGMA table_info(%s)" % tabla).fetchall()
         COLUMNAS[tabla] = tuple(fila["name"] for fila in info)
         pk = sorted((fila["pk"], fila["name"]) for fila in info if fila["pk"])
@@ -221,7 +262,7 @@ def _cargar_columnas(con):
 
 
 def _columnas(con, tabla):
-    if tabla not in TABLAS:
+    if tabla not in TABLAS + TABLAS_SEGUIMIENTO:
         raise ValueError("Tabla desconocida: %s" % tabla)
     if tabla not in COLUMNAS:
         _cargar_columnas(con)
@@ -242,6 +283,7 @@ def inicializar(ruta, parametros_iniciales):
     con = conectar(ruta)
     try:
         con.executescript(ESQUEMA)
+        con.executescript(ESQUEMA_SEGUIMIENTO)
         con.execute("PRAGMA user_version = %d" % VERSION_ESQUEMA)
         _cargar_columnas(con)
         with transaccion(con):
