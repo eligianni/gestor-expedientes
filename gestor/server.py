@@ -588,6 +588,49 @@ def entrega_enviar(h, m, cuerpo):
     return 200, _ok(negocio.enviar_entrega(h.conexion(), m.group("id"), datos.get("version"), datos.get("fecha")))
 
 
+def comunicaciones_listar(h, m, cuerpo):
+    q = _consulta(h)
+    return 200, _ok(negocio.listar_comunicaciones(h.conexion(), expediente_id=q.get("expediente") or None, sap=q.get("sap") or None,
+                                                  estado=q.get("estado") or None, efector=_efector_filtro(q.get("efector"))))
+
+
+def comunicacion_crear(h, m, cuerpo):
+    return 200, _ok(negocio.crear_comunicacion(h.conexion(), leer_json(h, cuerpo)))
+
+
+def comunicacion_resolver(h, m, cuerpo):
+    datos = leer_json(h, cuerpo)
+    return 200, _ok(negocio.resolver_comunicacion(h.conexion(), m.group("id"), datos.get("version"), datos.get("resolucion") or ""))
+
+
+def comunicacion_anular(h, m, cuerpo):
+    datos = leer_json(h, cuerpo)
+    return 200, _ok(negocio.anular_comunicacion(h.conexion(), m.group("id"), datos.get("version"), datos.get("motivo")))
+
+
+def proveedores_listar(h, m, cuerpo):
+    return 200, _ok(negocio.listar_proveedores(h.conexion(), _consulta(h).get("buscar") or ""))
+
+
+def proveedor_ficha(h, m, cuerpo):
+    return 200, _ok(negocio.ficha_proveedor(h.conexion(), m.group("sap")))
+
+
+def proveedor_editar(h, m, cuerpo):
+    datos = leer_json(h, cuerpo)
+    return 200, _ok(negocio.editar_proveedor(h.conexion(), m.group("sap"), datos.get("version"), datos.get("cambios")))
+
+
+def contacto_crear(h, m, cuerpo):
+    return 200, _ok(negocio.crear_contacto(h.conexion(), m.group("sap"), leer_json(h, cuerpo)))
+
+
+def contacto_editar(h, m, cuerpo):
+    datos = leer_json(h, cuerpo)
+    cambios = {k: v for k, v in datos.items() if k != "version"}
+    return 200, _ok(negocio.editar_contacto(h.conexion(), m.group("id"), datos.get("version"), cambios))
+
+
 def entrega_anular(h, m, cuerpo):
     datos = leer_json(h, cuerpo)
     return 200, _ok(negocio.anular_entrega(h.conexion(), m.group("id"), datos.get("version"), datos.get("motivo")))
@@ -867,6 +910,15 @@ RUTAS = [
     ("POST", re.compile(r"/api/entregas/(?P<id>\d+)/quitar"), entrega_quitar),
     ("POST", re.compile(r"/api/entregas/(?P<id>\d+)/enviar"), entrega_enviar),
     ("POST", re.compile(r"/api/entregas/(?P<id>\d+)/anular"), entrega_anular),
+    ("GET", re.compile(r"/api/comunicaciones"), comunicaciones_listar),
+    ("POST", re.compile(r"/api/comunicaciones"), comunicacion_crear),
+    ("POST", re.compile(r"/api/comunicaciones/(?P<id>\d+)/resolver"), comunicacion_resolver),
+    ("POST", re.compile(r"/api/comunicaciones/(?P<id>\d+)/anular"), comunicacion_anular),
+    ("GET", re.compile(r"/api/proveedores"), proveedores_listar),
+    ("GET", re.compile(r"/api/proveedores/(?P<sap>\w+)"), proveedor_ficha),
+    ("PUT", re.compile(r"/api/proveedores/(?P<sap>\w+)"), proveedor_editar),
+    ("POST", re.compile(r"/api/proveedores/(?P<sap>\w+)/contactos"), contacto_crear),
+    ("PUT", re.compile(r"/api/contactos/(?P<id>\d+)"), contacto_editar),
     ("GET", re.compile(r"/api/entregas/(?P<id>\d+)/tramitacion"), entrega_tramitacion),
     ("GET", re.compile(r"/api/entregas/(?P<id>\d+)/numeracion\.csv"), entrega_numeracion_csv),
     ("GET", re.compile(r"/api/expedientes/(?P<id>\d+)/autorizacion\.docx"), expediente_autorizacion_docx),

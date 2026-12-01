@@ -1017,6 +1017,10 @@ def obtener_expediente(con, id_expediente):
         fila["periodo_desactualizado"] = (util.iso(limites.desde), util.iso(limites.hasta)) != (
             fila.get("periodo_desde"), fila.get("periodo_hasta"))
         fila["periodo_mes_calendario"] = _dia_inicio(con, fila) == 1
+    fila["etapas"] = etapas_del_expediente(fila)
+    fila["instancia"] = instancia_del_expediente(fila)
+    fila["comunicaciones_pendientes"] = con.execute(
+        "SELECT COUNT(*) FROM comunicacion WHERE expediente_id = ? AND estado = 'PENDIENTE'", (fila["id"],)).fetchone()[0]
     return fila
 
 
@@ -1343,7 +1347,7 @@ def listar_expedientes(con, estado=None, tipo=None, periodo=None, sap=None, entr
     sql = (
         "SELECT e.id, e.tipo, e.efector, e.oc, e.sap, p.razon_social, e.periodo, e.periodo_desde, e.periodo_hasta, "
         "e.factura, e.estado, e.motivo_pendiente, e.fecha_seguimiento, e.entrega_id, e.creado, e.actualizado, "
-        "e.usuario, e.version "
+        "e.usuario, e.version, e.datos "
         "FROM expediente e LEFT JOIN proveedor p ON p.sap = e.sap"
     )
     condiciones, parametros = [], []
@@ -1363,10 +1367,21 @@ def listar_expedientes(con, estado=None, tipo=None, periodo=None, sap=None, entr
     if condiciones:
         sql += " WHERE " + " AND ".join(condiciones)
     sql += " ORDER BY e.periodo DESC, e.id DESC"
+    pendientes = dict(con.execute("SELECT expediente_id, COUNT(*) FROM comunicacion WHERE estado = 'PENDIENTE' "
+                                  "AND expediente_id IS NOT NULL GROUP BY expediente_id").fetchall())
     filas = []
     for fila in con.execute(sql, parametros):
         dic = dict(fila)
         dic["razon_social"] = dic["razon_social"] or ""
+        # Para la lista: avance del trámite (etapas hechas), instancia, importe y consultas pendientes.
+        datos = _datos_de(dic)
+        dic["datos"] = datos
+        dic["avance"] = [e["hecha"] for e in etapas_del_expediente(dic)]
+        dic["instancia"] = instancia_del_expediente(dic)
+        centavos = (datos.get("factura") or {}).get("centavos")
+        dic["importe_centavos"] = centavos if isinstance(centavos, int) and not isinstance(centavos, bool) else None
+        dic["comunicaciones_pendientes"] = pendientes.get(dic["id"], 0)
+        del dic["datos"]
         filas.append(dic)
     return filas
 
@@ -2735,6 +2750,7 @@ def alertas(con, hoy=None, integridad_ok=True):
     lista.extend(_alertas_calendario(con, hoy))
     lista.extend(_alertas_oc(con, hoy))
     lista.extend(_alertas_expedientes(con, hoy))
+    lista.extend(_alertas_comunicaciones(con, hoy))
     if 1 <= dia_habil_del_mes(hoy) <= 5:
         lista.append(_alerta("informe_correctivos", 2, MENSAJE_INFORME_CORRECTIVOS, fecha=util.iso(hoy)))
     lista.sort(key=lambda a: (a["urgencia"], a["tipo"] != "base_con_errores", a["fecha"], a["oc"] or "",
@@ -3366,3 +3382,287 @@ def texto_servicio_casph(datos):
     if not expediente:
         raise ErrorValidacion("Falta el N° de expediente.")
     return {"parrafos": textos.autorizacion_servicio_casph(empresa, factura, centavos, mes, anio, expediente)}
+
+
+# --- Resumen del expediente (ficha estilo registro) ---------------------------------------
+
+ETAPAS = (("remitos", "Remitos"), ("cv", "Certificado"), ("ingreso_sap", "Ingreso SAP"), ("factura", "Factura y SII"),
+          ("caratulacion", "Caratulación"), ("gde", "Carga en GDE"), ("factura_sap", "Factura SAP"), ("cierre", "Cierre"))
+_ESTADOS_TERMINADOS = ("COMPLETO", "ENVIADO", "CONTABILIZADO", "CERRADO", "FINALIZADO")
+
+
+def etapas_del_expediente(exp):
+    """Las 8 etapas del trámite con `hecha` y un detalle corto (lo ya tramitado o migrado cuenta como hecho)."""
+    datos = exp["datos"] if isinstance(exp.get("datos"), dict) else _datos_de(exp)
+    gde = datos.get("gde") or {}
+    tramite = datos.get("tramite") or {}
+    remitos = [r for r in datos.get("remitos") or [] if not r.get("es_equipo_comodato")]
+    terminado = exp["estado"] in _ESTADOS_TERMINADOS
+    faltan = faltan_if(datos)
+    hechas = {
+        "remitos": bool(remitos),
+        "cv": bool(gde.get("cv")),
+        "ingreso_sap": bool(tramite.get("ingreso_sap")),
+        "factura": bool((datos.get("factura") or {}).get("numero")),
+        "caratulacion": bool(gde.get("expediente")),
+        "gde": not [c for c in faltan if c != "contabilizacion"],
+        "factura_sap": bool(tramite.get("factura_sap") or tramite.get("factura_sap_doc")),
+        "cierre": bool(tramite.get("pase")) or terminado,
+    }
+    detalles = {
+        "remitos": "%d cargado%s" % (len(remitos), "" if len(remitos) == 1 else "s") if remitos else "Falta cargar",
+        "cv": "Firmado" if gde.get("cv") else ("A la firma" if tramite.get("cv_en_firma") else "Sin enviar a firma"),
+        "ingreso_sap": "Ingresado" if tramite.get("ingreso_sap") else "Sin marcar",
+        "factura": (datos.get("factura") or {}).get("numero") or "Falta la factura",
+        "caratulacion": "EX cargado" if gde.get("expediente") else "Falta el EX",
+        "gde": "Completa" if hechas["gde"] else "Falta " + ", ".join(dict(IF_DEL_PASE)[c] for c in faltan[:2] if c != "contabilizacion"),
+        "factura_sap": {"DEFINITIVA": "Definitiva", "PRELIMINAR": "Preliminar"}.get(tramite.get("factura_sap_estado"),
+                                                                                    "Ingresada" if hechas["factura_sap"] else "Sin ingresar"),
+        "cierre": "Pase dado" if tramite.get("pase") else ("Terminado" if terminado else "Sin pase"),
+    }
+    return [{"clave": clave, "nombre": nombre, "hecha": terminado or hechas[clave], "detalle": detalles[clave]}
+            for clave, nombre in ETAPAS]
+
+
+def instancia_del_expediente(exp):
+    """En qué anda el expediente, en palabras: {texto, tono, detalle} (para la pastilla y la tarjeta del resumen)."""
+    datos = exp["datos"] if isinstance(exp.get("datos"), dict) else _datos_de(exp)
+    gde = datos.get("gde") or {}
+    tramite = datos.get("tramite") or {}
+    estado = exp["estado"]
+    fijas = {"ANULADO": ("Anulado", "error"), "PENDIENTE": ("Pendiente", "aviso"), "COMPLETO": ("Completo", "exito"),
+             "ENVIADO": ("Enviado", "info"), "CONTABILIZADO": ("Cerrado", "exito"), "CERRADO": ("Cerrado", "exito"),
+             "FINALIZADO": ("Finalizado", "exito"), "FIRMADO": ("Firmado", "violeta"), "EN_FIRMA": ("A la firma", "violeta")}
+    if estado in fijas:
+        texto, tono = fijas[estado]
+        detalle = {"EN_FIRMA": "Autorización de pago", "FIRMADO": "Autorización firmada · falta el pase",
+                   "PENDIENTE": exp.get("motivo_pendiente") or "", "COMPLETO": "Pase a Contable dado"}.get(estado, "")
+    elif tramite.get("cv_en_firma") and not gde.get("cv"):
+        texto, tono, detalle = "A la firma", "violeta", "Certificado de validación"
+    elif estado == "CONTROLADO":
+        texto, tono, detalle = "Controlado", "info", "Caratulado · en carga a GDE"
+    else:
+        texto, tono, detalle = "En proceso", "neutra", ""
+    return {"texto": texto, "tono": tono, "detalle": detalle}
+
+
+# --- Comunicaciones y contactos (seguimiento estilo CRM) ------------------------------------
+
+VIAS_COMUNICACION = ("Mail", "Teléfono", "Nota GDE", "En persona", "WhatsApp", "Otra")
+SENTIDOS_COMUNICACION = ("ENVIADA", "RECIBIDA")
+MAX_PLAZO_DIAS = 90
+
+
+def _leer_comunicacion(con, id_comunicacion):
+    fila = db.leer_fila(con, "comunicacion", {"id": _entero(id_comunicacion, "comunicación")})
+    if fila is None:
+        raise NoEncontrado("No existe la comunicación %s." % id_comunicacion)
+    return fila
+
+
+def _con_nombres(con, fila):
+    """La comunicación con el proveedor y el expediente para mostrar, y los días desde su fecha."""
+    proveedor = db.leer_fila(con, "proveedor", {"sap": fila["sap"]}) if fila.get("sap") else None
+    fila["razon_social"] = proveedor["razon_social"] if proveedor else ""
+    return fila
+
+
+def crear_comunicacion(con, datos):
+    """Alta de una comunicación (de un expediente o general de un proveedor). Si queda pendiente de respuesta, a los
+    `plazo_dias` aparece en Inicio hasta que se resuelve o se anula."""
+    if not isinstance(datos, dict):
+        raise ErrorValidacion("Faltan los datos de la comunicación.")
+    fecha = _fecha(datos.get("fecha"), "de la comunicación", permitir_vacio=False)
+    via = datos.get("via")
+    if via not in VIAS_COMUNICACION:
+        raise ErrorValidacion("Elegí la vía: %s." % ", ".join(VIAS_COMUNICACION))
+    sentido = datos.get("sentido")
+    if sentido not in SENTIDOS_COMUNICACION:
+        raise ErrorValidacion("Indicá si la comunicación fue enviada o recibida.")
+    asunto = _texto(datos.get("asunto"), "asunto")
+    if not asunto:
+        raise ErrorValidacion("Escribí el asunto de la comunicación.")
+    requiere = bool(datos.get("requiere_respuesta"))
+    plazo = _entero(datos.get("plazo_dias") if datos.get("plazo_dias") not in (None, "") else 3, "plazo", minimo=0)
+    if plazo > MAX_PLAZO_DIAS:
+        raise ErrorValidacion("El plazo para el recordatorio es de hasta %d días." % MAX_PLAZO_DIAS)
+    expediente_id = datos.get("expediente_id")
+    sap = util.sap_sin_ceros(_texto(datos.get("sap"), "proveedor")) or None
+    with db.transaccion(con):
+        if expediente_id not in (None, ""):
+            expediente = _leer_expediente(con, expediente_id)
+            expediente_id = expediente["id"]
+            sap = sap or expediente["sap"]
+        else:
+            expediente_id = None
+        if sap and db.leer_fila(con, "proveedor", {"sap": sap}) is None:
+            raise ErrorValidacion("No existe el proveedor SAP %s." % sap)
+        nuevo = db.insertar(con, "comunicacion", {
+            "expediente_id": expediente_id, "sap": sap, "fecha": fecha, "via": via, "sentido": sentido,
+            "con_quien": _texto(datos.get("con_quien"), "con quién"), "asunto": asunto,
+            "detalle": _texto(datos.get("detalle"), "detalle"), "requiere_respuesta": 1 if requiere else 0,
+            "plazo_dias": plazo, "estado": "PENDIENTE" if requiere else "REGISTRADA",
+            "usuario": getpass.getuser(), "creado": db.ahora_utc(),
+        })
+    return _con_nombres(con, _leer_comunicacion(con, nuevo))
+
+
+def resolver_comunicacion(con, id_comunicacion, version, resolucion=""):
+    """Una comunicación pendiente queda resuelta (con cómo se resolvió, si se escribe) y deja de recordarse."""
+    version = _version(version)
+    with db.transaccion(con):
+        actual = _leer_comunicacion(con, id_comunicacion)
+        if actual["estado"] != "PENDIENTE":
+            raise ErrorNegocio("Solo se resuelve una comunicación pendiente.")
+        db.actualizar_con_version(con, "comunicacion", {"id": actual["id"]}, version, {
+            "estado": "RESUELTA", "resolucion": _texto(resolucion, "resolución"), "fecha_resuelta": db.ahora_utc()[:10]})
+    return _con_nombres(con, _leer_comunicacion(con, id_comunicacion))
+
+
+def anular_comunicacion(con, id_comunicacion, version, motivo):
+    """No se borra: queda ANULADA con su motivo (y su evento ANULACION)."""
+    version = _version(version)
+    motivo = _texto(motivo, "motivo")
+    if not motivo:
+        raise ErrorValidacion("Escribí el motivo de la anulación.")
+    with db.transaccion(con):
+        actual = _leer_comunicacion(con, id_comunicacion)
+        if actual["estado"] == "ANULADA":
+            raise ErrorNegocio("La comunicación ya está anulada.")
+        db.actualizar_con_version(con, "comunicacion", {"id": actual["id"]}, version,
+                                  {"estado": "ANULADA", "motivo_anulacion": motivo}, accion="ANULACION")
+    return _con_nombres(con, _leer_comunicacion(con, id_comunicacion))
+
+
+def listar_comunicaciones(con, expediente_id=None, sap=None, estado=None, efector=None, hoy=None):
+    """Comunicaciones (las más nuevas primero) con proveedor, expediente, días desde su fecha y si el recordatorio venció."""
+    hoy = _fecha_hoy(hoy)
+    sql = ("SELECT c.*, p.razon_social, e.oc AS expediente_oc, e.periodo AS expediente_periodo FROM comunicacion c "
+           "LEFT JOIN proveedor p ON p.sap = c.sap LEFT JOIN expediente e ON e.id = c.expediente_id")
+    condiciones, valores = [], []
+    if expediente_id not in (None, ""):
+        condiciones.append("c.expediente_id = ?")
+        valores.append(_entero(expediente_id, "expediente"))
+    if sap:
+        condiciones.append("c.sap = ?")
+        valores.append(util.sap_sin_ceros(str(sap)))
+    if estado:
+        condiciones.append("c.estado = ?")
+        valores.append(estado)
+    if efector in EFECTORES:
+        condiciones.append("(e.efector = ? OR c.expediente_id IS NULL)")
+        valores.append(efector)
+    if condiciones:
+        sql += " WHERE " + " AND ".join(condiciones)
+    filas = []
+    for fila in con.execute(sql + " ORDER BY c.fecha DESC, c.id DESC", valores):
+        fila = dict(fila)
+        fila["razon_social"] = fila["razon_social"] or ""
+        dias = (hoy - util.fecha_desde_texto(fila["fecha"])).days
+        fila["dias"] = dias
+        fila["vencida"] = fila["estado"] == "PENDIENTE" and dias >= fila["plazo_dias"]
+        filas.append(fila)
+    return filas
+
+
+def _alertas_comunicaciones(con, hoy):
+    alertas = []
+    for c in listar_comunicaciones(con, estado="PENDIENTE", hoy=hoy):
+        if not c["vencida"]:
+            continue
+        quien = c["razon_social"] or c["con_quien"] or "sin proveedor"
+        alertas.append(_alerta(
+            "comunicacion_sin_responder", 1 if c["dias"] >= 2 * max(c["plazo_dias"], 1) else 2,
+            "%s sin responder hace %d día%s — %s: %s" % ("Consulta" if c["sentido"] == "RECIBIDA" else "Comunicación",
+                                                       c["dias"], "" if c["dias"] == 1 else "s", quien, c["asunto"]),
+            oc=c["expediente_oc"], expediente_id=c["expediente_id"], fecha=c["fecha"]))
+        alertas[-1]["comunicacion_id"] = c["id"]
+    return alertas
+
+
+def _leer_contacto(con, id_contacto):
+    fila = db.leer_fila(con, "contacto", {"id": _entero(id_contacto, "contacto")})
+    if fila is None:
+        raise NoEncontrado("No existe el contacto %s." % id_contacto)
+    return fila
+
+
+_CAMPOS_CONTACTO = ("nombre", "cargo", "email", "telefono")
+
+
+def crear_contacto(con, sap, datos):
+    if not isinstance(datos, dict):
+        raise ErrorValidacion("Faltan los datos del contacto.")
+    limpio = {c: _texto(datos.get(c), c) for c in _CAMPOS_CONTACTO}
+    if not limpio["nombre"]:
+        raise ErrorValidacion("Escribí el nombre del contacto.")
+    sap = util.sap_sin_ceros(str(sap or ""))
+    with db.transaccion(con):
+        if db.leer_fila(con, "proveedor", {"sap": sap}) is None:
+            raise NoEncontrado("No existe el proveedor SAP %s." % sap)
+        nuevo = db.insertar(con, "contacto", dict(limpio, sap=sap, activo=1))
+    return _leer_contacto(con, nuevo)
+
+
+def editar_contacto(con, id_contacto, version, cambios):
+    """Edita nombre, cargo, mail o teléfono; `activo: false` lo da de baja (no se borra)."""
+    version = _version(version)
+    if not isinstance(cambios, dict):
+        raise ErrorValidacion("Faltan los cambios del contacto.")
+    limpio = {c: _texto(cambios[c], c) for c in _CAMPOS_CONTACTO if c in cambios}
+    if "nombre" in limpio and not limpio["nombre"]:
+        raise ErrorValidacion("El contacto tiene que tener nombre.")
+    if "activo" in cambios:
+        limpio["activo"] = 1 if cambios["activo"] else 0
+    if not limpio:
+        raise ErrorValidacion("No hay cambios para guardar.")
+    with db.transaccion(con):
+        actual = _leer_contacto(con, id_contacto)
+        db.actualizar_con_version(con, "contacto", {"id": actual["id"]}, version, limpio)
+    return _leer_contacto(con, id_contacto)
+
+
+def listar_proveedores(con, buscar=""):
+    """Proveedores con cuántas OC, expedientes en curso y comunicaciones pendientes tienen."""
+    sql = ("SELECT p.*, "
+           "(SELECT COUNT(*) FROM oc WHERE oc.sap = p.sap) AS ocs, "
+           "(SELECT COUNT(*) FROM expediente e WHERE e.sap = p.sap AND e.tipo <> 'CENTRALIZADA' AND e.estado NOT IN "
+           "('ANULADO', 'COMPLETO', 'ENVIADO', 'CONTABILIZADO', 'CERRADO', 'FINALIZADO')) AS expedientes_en_curso, "
+           "(SELECT COUNT(*) FROM comunicacion c WHERE c.sap = p.sap AND c.estado = 'PENDIENTE') AS pendientes "
+           "FROM proveedor p")
+    valores = []
+    buscar = (buscar or "").strip()
+    if buscar:
+        sql += " WHERE p.razon_social LIKE ? OR p.sap LIKE ? OR p.cuit LIKE ?"
+        valores = ["%" + buscar + "%"] * 3
+    return [dict(f) for f in con.execute(sql + " ORDER BY p.razon_social", valores)]
+
+
+def ficha_proveedor(con, sap):
+    """El proveedor con sus contactos, OC, expedientes y comunicaciones."""
+    sap = util.sap_sin_ceros(str(sap or ""))
+    proveedor = db.leer_fila(con, "proveedor", {"sap": sap})
+    if proveedor is None:
+        raise NoEncontrado("No existe el proveedor SAP %s." % sap)
+    contactos = [dict(f) for f in con.execute("SELECT * FROM contacto WHERE sap = ? ORDER BY activo DESC, nombre", (sap,))]
+    ocs = [dict(f) for f in con.execute(
+        "SELECT numero, efector, objeto, tipo, vig_desde, vig_hasta, centralizada FROM oc WHERE sap = ? "
+        "ORDER BY vig_hasta DESC, numero DESC", (sap,))]
+    return {"proveedor": proveedor, "contactos": contactos, "ocs": ocs,
+            "expedientes": listar_expedientes(con, sap=sap), "comunicaciones": listar_comunicaciones(con, sap=sap)}
+
+
+def editar_proveedor(con, sap, version, cambios):
+    """Datos que se cargan a mano del proveedor: CUIT, mail y notas (la razón social viene de SAP)."""
+    version = _version(version)
+    if not isinstance(cambios, dict):
+        raise ErrorValidacion("Faltan los cambios del proveedor.")
+    limpio = {c: _texto(cambios[c], c) for c in ("cuit", "email", "notas") if c in cambios}
+    if not limpio:
+        raise ErrorValidacion("No hay cambios para guardar.")
+    sap = util.sap_sin_ceros(str(sap or ""))
+    with db.transaccion(con):
+        if db.leer_fila(con, "proveedor", {"sap": sap}) is None:
+            raise NoEncontrado("No existe el proveedor SAP %s." % sap)
+        db.actualizar_con_version(con, "proveedor", {"sap": sap}, version, limpio)
+    return db.leer_fila(con, "proveedor", {"sap": sap})

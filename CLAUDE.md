@@ -91,16 +91,19 @@ en `finally`. Textos: `negocio.contexto_textos` → `gestor/textos.py` (puro) �
 
 ## Design system
 
-Estilo limpio de panel (inspirado en Stripe) con el azul institucional. Tokens definidos una vez en `:root` de
-`web/style.css`; el CSS usa solo `var(--...)`. Sin modo oscuro.
+Estilo de mini ERP/CRM (inspirado en Attio) con el azul institucional: barra lateral con secciones (Registros,
+Seguimiento, Sistema), buscador (Ctrl K) y contadores; registros con cabecera, tarjetas de resumen, etapas, solapas y
+columna de detalles; bordes finos de 1px y poca sombra. Tokens definidos una vez en `:root` de `web/style.css`; el CSS
+usa solo `var(--...)`. Sin modo oscuro.
 
 | Token | Valor | Uso |
 |---|---|---|
 | `--primario` / `--primario-hover` | `#1F4E8C` / `#173D6E` | botones, enlaces, foco |
 | `--primario-suave` / `--primario-borde` | `#EBF2FB` / `#B9CDE8` | ítem activo del menú, botones dentro de tablas |
 | `--primario-texto` | `#FFFFFF` | texto sobre primario |
-| `--fondo` / `--superficie` / `--superficie-hundida` | `#F6F8FB` / `#FFFFFF` / `#F9FAFC` | página / paneles / encabezados de tabla |
-| `--borde` / `--borde-fuerte` / `--borde-control` | `#E3E8EF` / `#D5DCE5` / `#8792A2` | divisores / botones secundarios / inputs |
+| `--fondo` / `--superficie` / `--superficie-hundida` | `#FBFBFC` / `#FFFFFF` / `#F7F8FA` | página / paneles / encabezados de tabla |
+| `--lateral-fondo` / `--texto-tenue` | `#F7F8FA` / `#8A92A3` | barra lateral / rótulos de sección |
+| `--borde` / `--borde-fuerte` / `--borde-control` | `#ECEEF2` / `#DFE2E8` / `#8792A2` | divisores / botones secundarios e inputs / — |
 | `--texto` / `--texto-suave` | `#1A1F36` / `#5E6A7D` | cuerpo / secundario |
 | `--error` / `--error-fondo` | `#B3261E` / `#FDF0EF` | errores, atrasado |
 | `--exito` / `--exito-fondo` | `#217A3C` / `#EAF6EE` | validado, confirmaciones |
@@ -113,11 +116,11 @@ Estilo limpio de panel (inspirado en Stripe) con el azul institucional. Tokens d
 | `--foco` | `#1F4E8C` | `outline: 3px solid var(--foco); outline-offset: 2px` |
 
 - **Tipo:** Inter guardada en `web/fuentes/inter.woff2` (OFL, licencia al lado), con `"Segoe UI", system-ui` de respaldo;
-  cuerpo 15px/1.55; títulos 26/19/16px peso 700/650; encabezados de tabla 12px en mayúsculas; mono `Consolas` 14px;
+  cuerpo 14px/1.55; títulos 22/17/16px peso 700/650; encabezados de tabla 12px; mono `Consolas` 14px;
   números de tablas con `tabular-nums` (`.numero`).
-- **Espaciado:** base 4px — 4, 8, 12, 16, 20, 24, 32. Margen de la app: `--margen` (34px) en encabezado, menú y contenido. Paneles con padding 20px 24px.
-- **Radio:** 6px botones e inputs, 10px paneles, 999px pastillas. **Sombras:** `--sombra-panel` (anillo de 1px + sombra suave),
-  sin bordes duros en paneles.
+- **Espaciado:** base 4px — 4, 8, 12, 16, 20, 24, 32. Margen del contenido: `--margen` (32px); barra lateral `--ancho-lateral` (236px). Paneles con padding 20px 24px.
+- **Radio:** 7px botones e inputs, 10px paneles y tarjetas, 999px pastillas. **Sombras:** `--sombra-panel` (anillo de 1px +
+  sombra mínima).
 - **Botones:** alto mínimo 44px; primario azul lleno, secundario blanco con texto oscuro.
 - **Estados:** pastillas (`.pastilla .pastilla-<tono>`) con la palabra siempre visible; calendario con letra (`-` `V` `C` `P`
   `A` `M` `·`) y marcas ● ◆. Nunca solo color.
@@ -272,8 +275,19 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   la entrega «RM remitos», asistente clásico) y se guarda para cada remito en `gde.remitos` (`remitosConRm` /
   `rmDeRemitos` en `app.js`), así lo siguen leyendo el pase (`faltan_if`), lo migrado y la NUMERACIÓN (sin repetirlo).
 - Tipo de documento de GDE al lado de cada número (`TIPOS_DOC_GDE` en `app.js`, deducido del id del campo en
-  `entradaGde`): factura FACTU (DOCFI), remitos REMIT (RM), autorización PROSA (IF), el resto IFGRA (IF), aclaraciones
+  `entradaGde`): factura FACTU (DOCFI), remitos REMIT (RM), autorización PROSA (IF), certificado de validación IFGFC (IF), el resto IFGRA (IF), aclaraciones
   IFGRA (IF) o PV. Si el número no empieza como corresponde, avisa (no bloquea).
+- Seguimiento estilo CRM (tablas `comunicacion` y `contacto` en `db.ESQUEMA_SEGUIMIENTO`, aparte del esquema del
+  blueprint: `db.TABLAS` sigue con 8; se crean al arrancar). Comunicaciones (`negocio.crear_comunicacion`,
+  `resolver_comunicacion`, `anular_comunicacion` con motivo y evento ANULACION; `/api/comunicaciones[...]`): de un
+  expediente o generales de un proveedor; con «pendiente de respuesta» quedan PENDIENTE y, pasados `plazo_dias`, salen en
+  Inicio (`_alertas_comunicaciones`). Proveedores: `listar_proveedores`, `ficha_proveedor` (contactos, OC, expedientes,
+  comunicaciones), `editar_proveedor` (CUIT, mail, notas), contactos con baja (`activo`, no se borran). La ficha del
+  expediente trae `etapas` (`negocio.ETAPAS`, 8) e `instancia` (En proceso, A la firma, Controlado, Firmado, Completo…)
+  y `comunicaciones_pendientes`; `listar_expedientes` agrega `avance`, `instancia`, `importe_centavos` y pendientes. En
+  `app.js`: `pintarEncabezadoAsistente` (tarjetas, detalles, solapas Trámite/Comunicaciones/Historial con
+  `mostrarSolapa`), `panelComunicaciones` (también en Proveedores, Comunicaciones e Inicio), `VISTAS_EXPEDIENTES`,
+  `actualizarContadores` (`apiSilenciosa`: `api()` sin avisos) y `buscarGlobal` (N° de expediente, OC 45…, o proveedor).
 - Los expedientes no se borran: «Anular expediente» (arriba del asistente, `abrirDialogoAnular`) pide un motivo y llama a
   `POST /api/expedientes/<id>/anular`; queda ANULADO y deja de contar para consumo y controles.
 - Consumo a mano: meses ya facturados sin remitos → `datos.consumo_manual` del expediente
@@ -283,6 +297,8 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   `CAMPOS_OC_FORM`, `PUT /api/oc/<n>`); la confirmación se muestra dentro de la ventana y la ficha queda en lectura
   (`resumenDatosOC`). Buscar cierra la ficha abierta. La leyenda del CV solo se muestra en centralizadas.
 - Todo archivo nuevo de `web/` se sirve solo si está en `server.ESTATICOS` (lista blanca); nunca desde internet.
+- Pantallas agregadas después del blueprint (Tablas, Ayuda, Proveedores, Comunicaciones) se escriben
+  `<section aria-labelledby=… id="pantalla-…">`: la prueba de la raíz cuenta las 8 originales.
 - Programa viejo abierto después de un `git pull`: los archivos de `web/` se leen en cada pedido pero el Python no. El
   servidor guarda `huella_codigo()` al arrancar y, si cambió en el disco, responde con `X-Gestor-Desactualizado: 1`;
   `api()` muestra un aviso fijo para reiniciar (también ante «Ruta no encontrada»).
