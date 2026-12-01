@@ -714,6 +714,7 @@ const CAMPOS_OC_FORM = [
   ["expediente_contratacion", "Expediente de contratación (GDE)", "gde"],
   ["gde_pdf_oc", "N° GDE del PDF de la OC", "gde"],
   ["leyenda_cv", "Leyenda del CV (solo centralizadas: va en «Observaciones» del certificado de validación)", "texto"],
+  ["doc_requerida_central", "Documentación respaldatoria de cada validación (una por renglón; va en la Nota a Central)", "lista"],
   ["vig_desde", "Vigencia desde", "fecha"],
   ["vig_hasta", "Vigencia hasta", "fecha"],
   ["excluida", "Excluir esta OC (no aparece en las listas)", "casilla"],
@@ -730,7 +731,10 @@ function controlCampoOC(campo, tipo, valor) {
   else if (tipo === "tipo") control = selector(valor, [["SERVICIO", "Servicio"], ["BIEN", "Bien"], ["PROVISION", "Provisión"]]);
   else if (tipo === "dia") control = entrada(valor, { type: "number", min: "1", max: "28", inputmode: "numeric" });
   else if (tipo === "fecha") control = entrada(valor, { type: "date" });
-  else control = entrada(valor, tipo === "gde" ? { clase: "mono" } : {});
+  else if (tipo === "lista") {
+    control = el("textarea", { rows: "4", clase: "texto-normal", placeholder: "Remito\nPlanilla de entregas firmada\nInforme del servicio" });
+    control.value = (Array.isArray(valor) ? valor : []).join("\n");
+  } else control = entrada(valor, tipo === "gde" ? { clase: "mono" } : {});
   control.id = id;
   return control;
 }
@@ -740,6 +744,7 @@ function valorCampoOC(campo, tipo) {
   if (tipo === "casilla") return control.checked ? 1 : 0;
   if (tipo === "dia") return control.value === "" ? null : Number(control.value);
   if (tipo === "fecha") return control.value || null;
+  if (tipo === "lista") return control.value.split("\n").map((x) => x.trim()).filter(Boolean);
   return control.value;
 }
 
@@ -1285,7 +1290,7 @@ async function abrirDialogoEditarOC(numero) {
     return el("div", { clase: "campo", "data-campo": campo }, el("label", { for: control.id, texto: etiquetaDe(campo, etiqueta) }), control);
   };
   const periodo = el("div", { clase: "grilla-dialogo" }, bloque("vig_desde"), bloque("vig_hasta"), bloque("dia_inicio_periodo"));
-  const leyenda = bloque("leyenda_cv");
+  const leyenda = el("div", {}, bloque("leyenda_cv"), bloque("doc_requerida_central"));
   const exclusion = el("div", { clase: "grilla-dialogo" }, bloque("excluida"), bloque("motivo_exclusion"));
   const estadoGuardado = el("div", { id: "editar-oc-estado", "aria-live": "polite" });
   const encabezado = el("div", { clase: "dialogo-encabezado" },
@@ -1335,8 +1340,8 @@ async function guardarDialogoOC(dialogo, ocActual, alGuardar) {
     const control = document.getElementById("oc-campo-" + campo);
     if (!control || control.closest("[hidden]")) continue;
     const valor = valorCampoOC(campo, tipo);
-    const actual = oc[campo] ?? (tipo === "fecha" || tipo === "dia" ? null : "");
-    if (valor !== actual) cambios[campo] = valor;
+    const actual = oc[campo] ?? (tipo === "fecha" || tipo === "dia" ? null : tipo === "lista" ? [] : "");
+    if (tipo === "lista" ? JSON.stringify(valor) !== JSON.stringify(actual) : valor !== actual) cambios[campo] = valor;
   }
   if (!Object.keys(cambios).length) {
     vaciar(estadoGuardado, el("div", { clase: "mensaje mensaje-aviso" }, el("p", { texto: "No hay cambios para guardar." })));
@@ -2087,7 +2092,7 @@ function pintarEncabezadoAsistente() {
     document.getElementById("asistente-avatar").textContent = "+";
     titulo.textContent = "Nuevo expediente";
     resumen.textContent = "Elegí el tipo y la OC para empezar.";
-    vaciar(tarjetas); vaciar(detalles); vaciar(document.getElementById("asistente-solapas"));
+    vaciar(tarjetas); vaciar(detalles); vaciar(document.getElementById("asistente-solapas")); vaciar(document.getElementById("asistente-aviso"));
     vaciar(document.getElementById("asistente-actividad"));
     return;
   }
@@ -2111,7 +2116,31 @@ function pintarEncabezadoAsistente() {
   const remitos = (datos.remitos || []).filter((r) => !r.es_equipo_comodato);
   const gde = datos.gde || {};
   const instancia = exp.instancia || { texto: ESTADOS_TEXTO[exp.estado] || exp.estado, tono: TONO_ESTADO[exp.estado] };
-  vaciar(tarjetas,
+  // Expediente común de una OC centralizada (creado antes de que el programa lo impidiera): se ofrece convertirlo.
+  vaciar(document.getElementById("asistente-aviso"), exp.oc_centralizada ? el("div", { clase: "mensaje mensaje-aviso" },
+    el("p", { texto: "La OC " + exp.oc + " es centralizada: no lleva expediente de pago (la factura y el SII los hace Nivel Central). "
+      + "Se valida con remitos, certificado, documentación respaldatoria y la Nota a Central." }),
+    el("button", { type: "button", texto: "Pasar a validación centralizada", onclick: async () => {
+      if (!window.confirm("¿Pasar el expediente " + exp.id + " a validación centralizada? Se conservan los remitos y el período.")) return;
+      limpiarAvisos();
+      const nuevo = await api("POST", "/api/expedientes/" + exp.id + "/a-centralizada", { version: exp.version });
+      if (!nuevo) return;
+      mostrarAviso("El expediente " + exp.id + " ahora es una validación centralizada.", "exito");
+      abrirExpediente(exp.id, 2);
+    } })) : null);
+  if (central) {
+    const c = datos.centralizada || {};
+    const requeridos = (ficha && ficha.oc && ficha.oc.doc_requerida_central) || [];
+    const reunidos = requeridos.filter((d) => (c.documentos || {})[d]).length;
+    vaciar(tarjetas,
+      tarjetaResumen(remitos.length > 1 ? "Remitos" : "Remito", remitos.length ? remitos[0].numero : "",
+        remitos.length ? (remitos.length > 1 ? "+" + (remitos.length - 1) + " más" : "1 remito") : "Falta cargar", true),
+      tarjetaResumen("CV firmado (IF)", c.numero_cv ? c.numero_cv.replace(/-INSSJP.*$/, "") : "", c.numero_cv ? "Firmado" : "Sin firmar", true),
+      tarjetaResumen("Documentación", requeridos.length ? reunidos + " de " + requeridos.length : "",
+        requeridos.length ? (reunidos === requeridos.length ? "Completa" : "Falta reunir") : "Sin lista en la OC"),
+      tarjetaResumen("Nota a Central", c.numero_nota ? c.numero_nota.replace(/-INSSJP.*$/, "") : "",
+        c.fecha_envio ? "Enviada el " + fechaCorta(c.fecha_envio) : "Sin enviar", true));
+  } else vaciar(tarjetas,
     tarjetaResumen("Factura", factura.numero || "", factura.numero ? [factura.centavos != null ? "$ " + formatoPesos(factura.centavos) : "",
       factura.fecha ? fechaCorta(factura.fecha) : ""].filter(Boolean).join(" · ") : "Falta cargar", true),
     tarjetaResumen(remitos.length > 1 ? "Remitos" : "Remito", remitos.length ? remitos[0].numero : "",
@@ -2142,7 +2171,7 @@ function pintarEncabezadoAsistente() {
         texto: exp.periodo_manual ? "Confirmado" : "Sugerido" }) : null),
     dato("Importe", factura.centavos != null ? "$ " + formatoPesos(factura.centavos) : "—"),
     dato("Efector", exp.efector),
-    dato("Tipo", (TIPOS_EXPEDIENTE.find(([v]) => v === exp.tipo) || [null, exp.tipo])[1]),
+    dato("Tipo", central ? "Validación centralizada" : (TIPOS_EXPEDIENTE.find(([v]) => v === exp.tipo) || [null, exp.tipo])[1]),
     dato("Estado", ESTADOS_TEXTO[exp.estado] || exp.estado),
     exp.entrega_id ? dato("Entrega", el("button", { type: "button", clase: "enlace", texto: "Ver la entrega",
       onclick: () => { entEstado.abierta = exp.entrega_id; mostrarPantalla("pantalla-entregas", true); } })) : null,
@@ -2186,7 +2215,8 @@ function mostrarSolapa(clave, sinPintar) {
 }
 
 // Validación centralizada: 4 pasos propios (no hay factura, SII ni autorización: eso lo hace Nivel Central).
-const PASOS_CENTRALIZADA = { 1: "1. OC y período", 2: "2. Remitos y certificado", 3: "3. CV firmado", 4: "4. Nota a Central" };
+const PASOS_CENTRALIZADA = { 1: "1. OC y período", 2: "2. Remitos y certificado", 3: "3. CV firmado",
+  4: "4. Documentación respaldatoria", 5: "5. Nota a Central" };
 const ESTADOS_CENTRALIZADA_TEXTO = { BORRADOR: "En curso", CONTROLADO: "En curso", EN_FIRMA: "En curso", FIRMADO: "CV firmado",
   ENVIADO: "Validado", ANULADO: "Anulada" };
 
@@ -2271,7 +2301,7 @@ function mostrarPaso(paso) {
         etapa ? el("span", { clase: "etapa-det", texto: (etapa.hecha ? "Hecho · " : "") + etapa.detalle }) : null)));
   }));
   const pintores = esCentralizada()
-    ? { 1: pintarPaso1, 2: pintarPaso2, 3: pintarPasoCvFirmado, 4: pintarPasoNotaCentral }
+    ? { 1: pintarPaso1, 2: pintarPaso2, 3: pintarPasoCvFirmado, 4: pintarPasoDocumentacionCentral, 5: pintarPasoNotaCentral }
     : { 1: pintarPaso1, 2: pintarPaso2, 3: pintarPaso3, 4: pintarPaso4, 5: pintarPaso5, 6: pintarPaso6, 7: pintarPaso7,
       8: pintarPasoCertificado, 9: pintarPasoIngresoSap, 10: pintarPasoCaratulacion, 11: pintarPasoGde,
       12: pintarPasoFacturaSap, 14: pintarPasoCierre };
@@ -2294,16 +2324,54 @@ function pintarPasoCvFirmado() {
       campo,
       el("div", { clase: "acciones" },
         el("button", { type: "submit", texto: "Guardar N° de IF" }),
-        el("button", { type: "button", clase: "secundario", texto: "Seguir al paso 4", onclick: () => mostrarPaso(4) }))));
+        botonSiguiente())));
 }
 
-/** Paso 4: la Nota a Central (para copiar), su número y la fecha de envío. Con eso queda «Validado». */
-async function pintarPasoNotaCentral() {
+/** Paso 4: la documentación respaldatoria de la validación (la lista sale de la OC y varía según el servicio). */
+function pintarPasoDocumentacionCentral() {
   const contenedor = document.getElementById("asistente-paso-4");
+  const exp = expEstado.exp;
+  const central = exp.datos.centralizada || {};
+  const marcados = central.documentos || {};
+  const requeridos = (expEstado.ficha && expEstado.ficha.oc && expEstado.ficha.oc.doc_requerida_central) || [];
+  const remitos = (exp.datos.remitos || []).length;
+  const automaticos = [
+    ["Remitos", remitos ? remitos + (remitos === 1 ? " remito cargado" : " remitos cargados") : "Faltan los remitos (paso 2)", remitos > 0],
+    ["Certificado de validación firmado", central.numero_cv || "Falta el N° de IF (paso 3)", Boolean(central.numero_cv)],
+  ];
+  const casillas = requeridos.map((doc, i) => el("div", { clase: "campo campo-casilla" },
+    el("input", { type: "checkbox", id: "doc-central-" + i, checked: Boolean(marcados[doc]), "data-doc": doc }),
+    el("label", { for: "doc-central-" + i, texto: doc })));
+  const reunidos = requeridos.filter((d) => marcados[d]).length;
+  vaciar(contenedor,
+    el("h3", { texto: "4. Documentación respaldatoria" }),
+    el("p", { clase: "texto-suave", texto: "Lo que hay que reunir para validar este servicio ante Nivel Central. La lista se carga en la OC "
+      + "(lápiz → «Documentación respaldatoria») y va en la Nota a Central." }),
+    el("ul", { clase: "lista-requisitos" }, ...automaticos.map(([nombre, detalle, ok]) => el("li", {},
+      el("span", { clase: "pastilla pastilla-" + (ok ? "exito" : "aviso"), texto: ok ? "Listo" : "Falta" }), " ", el("strong", { texto: nombre }),
+      el("span", { clase: "texto-suave", texto: " · " + detalle })))),
+    requeridos.length
+      ? el("form", { clase: "formulario panel", novalidate: true, onsubmit: async (e) => {
+        e.preventDefault();
+        const documentos = Object.fromEntries([...contenedor.querySelectorAll("[data-doc]")].map((c) => [c.dataset.doc, c.checked]));
+        if (await guardarCentral({ documentos }, "Documentación guardada.")) mostrarPaso(4);
+      } },
+      el("h4", { texto: "Documentación del servicio (" + reunidos + " de " + requeridos.length + " reunida)" }),
+      ...casillas,
+      el("div", { clase: "acciones" }, el("button", { type: "submit", texto: "Guardar" }), botonSiguiente()))
+      : el("div", { clase: "mensaje mensaje-aviso" }, el("p", { texto: "La OC no tiene cargada la documentación respaldatoria. "
+        + "Cargala en la ficha de la OC (lápiz → «Documentación respaldatoria»), una por renglón." }),
+      exp.oc ? el("button", { type: "button", clase: "secundario", texto: "Abrir la OC " + exp.oc,
+        onclick: () => { ocEstado.ficha = { oc: { numero: exp.oc } }; mostrarPantalla("pantalla-oc", true); } }) : null));
+}
+
+/** Paso 5: la Nota a Central (para copiar), su número y la fecha de envío. Con eso queda «Validado». */
+async function pintarPasoNotaCentral() {
+  const contenedor = document.getElementById("asistente-paso-5");
   const central = expEstado.exp.datos.centralizada || {};
   cargando(contenedor);
   const nota = await api("GET", "/api/expedientes/" + expEstado.exp.id + "/nota-central");
-  const partes = [el("h3", { texto: "4. Nota a Central" })];
+  const partes = [el("h3", { texto: "5. Nota a Central" })];
   if (nota) {
     partes.push(bloqueTexto("Referencia de la nota", nota.referencia, false), bloqueTexto("Nota a Central", nota.cuerpo, true));
   } else {
@@ -2314,7 +2382,7 @@ async function pintarPasoNotaCentral() {
     const numero = document.getElementById("central-nota").value.trim();
     const fecha = document.getElementById("central-envio").value;
     if (await guardarCentral({ numero_nota: numero, fecha_envio: fecha || null },
-      numero && fecha ? "Nota enviada: la validación quedó «Validada»." : "Datos de la nota guardados.")) mostrarPaso(4);
+      numero && fecha ? "Nota enviada: la validación quedó «Validada»." : "Datos de la nota guardados.")) mostrarPaso(5);
   } },
     el("h4", { texto: "Envío" }),
     entradaGde("central-nota", "N° de la nota (GDE)", central.numero_nota),
@@ -2328,11 +2396,11 @@ async function pintarPasoNotaCentral() {
 async function guardarCentral(cambios, mensaje) {
   limpiarAvisos();
   const exp = expEstado.exp;
-  const central = Object.assign({ numero_cv: "", numero_nota: "", fecha_envio: null }, exp.datos.centralizada || {}, cambios);
+  const central = Object.assign({ numero_cv: "", numero_nota: "", fecha_envio: null, documentos: {} }, exp.datos.centralizada || {}, cambios);
   estado.recargar = () => abrirExpediente(exp.id, expEstado.paso);
   const actualizado = await api("PUT", "/api/expedientes/" + exp.id + "/centralizada", {
     version: exp.version, centralizada: { numero_cv: central.numero_cv || "", numero_nota: central.numero_nota || "",
-      fecha_envio: central.fecha_envio || null } });
+      fecha_envio: central.fecha_envio || null, documentos: central.documentos || {} } });
   if (!actualizado) return null;
   expEstado.exp = actualizado;
   pintarEncabezadoAsistente();

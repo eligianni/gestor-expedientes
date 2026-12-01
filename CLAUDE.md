@@ -233,6 +233,13 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   «pendiente» hasta `dias_gracia` (10) días después de terminar. El SEGUIMIENTO_CENTRALIZADAS en Excel se carga desde la
   pantalla («NOTAS ENVIADAS» y «ENTREGAS ÚNICAS», HUR = CASPH): `migracion.planificar_centralizadas` / `migrar_centralizadas`
   (`/api/importar/centralizadas/{vista-previa,confirmar}`), idempotente por OC + efector + mes; marca las OC como centralizadas.
+  Una OC centralizada (`negocio.oc_es_centralizada`: marcada, o con algún renglón del centro 0010) nunca lleva expediente
+  común: `crear_expediente` con tipo COMUN crea la validación CENTRALIZADA, y un común ya creado muestra el aviso
+  «Pasar a validación centralizada» (`obtener_expediente.oc_centralizada`, `POST .../a-centralizada` →
+  `convertir_a_centralizada`, solo BORRADOR/CONTROLADO sin factura). El asistente tiene 5 pasos: OC y período →
+  remitos y CV → CV firmado → documentación respaldatoria (`pintarPasoDocumentacionCentral`: la lista sale de
+  `oc.doc_requerida_central`, editable en la OC; lo reunido en `datos.centralizada.documentos`, solo si hay algo
+  marcado) → Nota a Central.
 - Entregas: clic en la fila abre la tramitación de la entrega (pantalla, no ventana: `abrirEntrega` en `#entrega-detalle`,
   `GET /api/entregas/<id>/tramitacion` → `negocio.tramitacion_entrega`) con dos solapas: «Expedientes» (IF por fila con
   el lápiz → `editorIf`, acción `gde_fila` de `negocio.tramitar`, que con la autorización pasa a FIRMADO; casilla de pase
