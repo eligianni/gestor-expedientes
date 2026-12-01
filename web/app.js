@@ -4354,8 +4354,8 @@ async function abrirEntrega(id) {
         + (entrega.fecha_envio ? " · enviada el " + fechaCorta(entrega.fecha_envio) : "")),
       entrega.anulada ? el("p", { clase: "texto-suave", texto: entrega.observaciones }) : null,
       el("div", { clase: "acciones" },
-        entrega.expedientes.length ? el("a", { clase: "boton secundario", href: "/api/entregas/" + entrega.id + "/numeracion.csv", download: "",
-          texto: "Descargar CSV NUMERACIÓN" }) : null,
+        entrega.expedientes.length ? el("a", { clase: "boton", href: "/api/exportes/entrega.xlsx?id=" + entrega.id, download: "",
+          texto: "Descargar Excel (IF y datos para SAP)" }) : null,
         abierta && !entrega.expedientes.length ? el("button", { type: "button", clase: "secundario boton-peligro", texto: "Anular entrega",
           onclick: () => anularEntrega(entrega) }) : null),
       entrega.expedientes.length ? botonesExporte("entrega", { id: entrega.id }, "de la entrega " + entrega.efector + " " + entrega.numero) : null),
@@ -4503,9 +4503,6 @@ function pastillaFacturaSap(tramite) {
 }
 
 function tablaFacturaSap(entrega) {
-  const excel = el("div", { clase: "acciones" }, el("a", { clase: "boton secundario",
-    href: "/api/exportes/entrega.xlsx?id=" + entrega.id, download: "",
-    texto: "Descargar Excel (IF y datos para SAP)" }));
   const columnas = ["N°", "Proveedor", "Factura", "Importe $", "N° de documento SAP", "Estado", ""];
   const cuerpo = el("tbody", {});
   for (const x of entrega.expedientes) {
@@ -4553,7 +4550,7 @@ function tablaFacturaSap(entrega) {
         : avisoFalta(x.factura_sap_error || "Faltan datos para la factura en SAP."))));
     }
   }
-  return el("div", {}, excel, el("div", { clase: "tabla-desplazable" }, el("table", { clase: "tabla-tramitacion" },
+  return el("div", {}, el("div", { clase: "tabla-desplazable" }, el("table", { clase: "tabla-tramitacion" },
     el("thead", {}, el("tr", {}, ...columnas.map((t) => el("th", { scope: "col", clase: t === "Proveedor" ? "izq" : null, texto: t })))),
     cuerpo)));
 }

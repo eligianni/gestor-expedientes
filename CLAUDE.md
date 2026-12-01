@@ -253,8 +253,10 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   nombre viejo). Una entrega abierta y vacía se anula (`POST .../anular`, motivo en `observaciones` con «ANULADA: »;
   no se borra). El pase (también desde el asistente) pide todos los IF (`negocio.IF_DEL_PASE`).
   La tabla de IF muestra los números completos en dos renglones (`ifCorto`) y, en CV y autorización sin número, «A la
-  firma» si ya se mandaron a firmar (`celdaFirma`). El Excel de la entrega (`/api/exportes/entrega.xlsx`) lleva dos
-  solapas: «IF» (NUMERACIÓN) y «Factura SAP» (`exportes.HOJAS_EXTRA_XLSX`, `filas_factura_sap`); el escritor arma
+  firma» si ya se mandaron a firmar (`celdaFirma`). El Excel de la entrega (`/api/exportes/entrega.xlsx`, el botón de
+  arriba de la entrega; reemplazó al CSV de NUMERACIÓN) lleva tres solapas: «Entrega» (OC, proveedor, razón social,
+  remitos, período, factura, código de trámite del SII, EX y fecha de envío; `filas_entrega`), «IF» (NUMERACIÓN) y
+  «Factura SAP» (`exportes.HOJAS_EXTRA_XLSX` devuelve las hojas de antes y de después, `filas_factura_sap`); el escritor arma
   varias solapas con `xlsx_escritor.contenido_xlsx_hojas`.
 - Expediente COMÚN = trámite en el orden real (`PASOS_TRAMITE` en `app.js`, contenedores 1, 2, 8, 9, 3, 10–14): OC y
   período → remitos → CV (en firma + N° GDE) → ingreso en SAP (MIGO por remito / ML81N con el período validado y centro
