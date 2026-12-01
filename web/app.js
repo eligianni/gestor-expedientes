@@ -3144,7 +3144,7 @@ function normalizarGde(texto) {
 // Tipo de documento de GDE de cada documento del expediente y con qué empieza su número (se ve al lado del campo).
 const TIPOS_DOC_GDE = {
   factura: ["FACTU", ["DOCFI"]], remitos: ["REMIT", ["RM"]], remito_equipo: ["REMIT", ["RM"]], autorizacion: ["PROSA", ["IF"]],
-  sii: ["IFGRA", ["IF"]], oc_pdf: ["IFGRA", ["IF"]], cv: ["IFGRA", ["IF"]], vale_hoja: ["IFGRA", ["IF"]],
+  sii: ["IFGRA", ["IF"]], oc_pdf: ["IFGRA", ["IF"]], cv: ["IFGFC", ["IF"]], vale_hoja: ["IFGRA", ["IF"]],
   constancia: ["IFGRA", ["IF"]], contabilizacion: ["IFGRA", ["IF"]], aclaracion: ["IFGRA o PV", ["IF", "PV"]],
 };
 

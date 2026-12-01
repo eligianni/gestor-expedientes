@@ -272,7 +272,7 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   la entrega «RM remitos», asistente clásico) y se guarda para cada remito en `gde.remitos` (`remitosConRm` /
   `rmDeRemitos` en `app.js`), así lo siguen leyendo el pase (`faltan_if`), lo migrado y la NUMERACIÓN (sin repetirlo).
 - Tipo de documento de GDE al lado de cada número (`TIPOS_DOC_GDE` en `app.js`, deducido del id del campo en
-  `entradaGde`): factura FACTU (DOCFI), remitos REMIT (RM), autorización PROSA (IF), el resto IFGRA (IF), aclaraciones
+  `entradaGde`): factura FACTU (DOCFI), remitos REMIT (RM), autorización PROSA (IF), certificado de validación IFGFC (IF), el resto IFGRA (IF), aclaraciones
   IFGRA (IF) o PV. Si el número no empieza como corresponde, avisa (no bloquea).
 - Los expedientes no se borran: «Anular expediente» (arriba del asistente, `abrirDialogoAnular`) pide un motivo y llama a
   `POST /api/expedientes/<id>/anular`; queda ANULADO y deja de contar para consumo y controles.
