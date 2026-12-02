@@ -3172,14 +3172,29 @@ async function cargarPdfsDeCarpeta(archivoFactura, archivoSii, bloque) {
   vaciar(archivoFactura.carpeta, ...opciones(buscar(/fc|factura/i)));
   vaciar(archivoSii.carpeta, ...opciones(buscar(/sii/i)));
   bloque.hidden = false;
+  // Elegir otro PDF de la lista lo lee y controla enseguida (sin tocar «Leer y controlar»).
+  archivoFactura.carpeta.onchange = () => { if (archivoFactura.carpeta.value) leerComprobantesPdf(archivoFactura, archivoSii, { factura: true, sii: false }); };
+  archivoSii.carpeta.onchange = () => { if (archivoSii.carpeta.value) leerComprobantesPdf(archivoFactura, archivoSii, { factura: false, sii: true }); };
+  // Al abrir el paso: lo que todavía no está guardado y tiene un PDF reconocido en la carpeta se lee y controla solo.
+  const datos = expEstado.exp.datos;
+  const siiGuardado = Object.entries(datos.sii || {}).some(([k, v]) => k !== "faltantes" && k !== "fecha_ingreso" && v);
+  const leer = { factura: Boolean(archivoFactura.carpeta.value && !(datos.factura || {}).numero),
+    sii: Boolean(archivoSii.carpeta.value && !siiGuardado) };
+  if (leer.factura || leer.sii) {
+    const nombres = [leer.factura ? archivoFactura.carpeta.value : null, leer.sii ? archivoSii.carpeta.value : null].filter(Boolean);
+    await leerComprobantesPdf(archivoFactura, archivoSii, leer,
+      "Se leyeron solos los PDF de la carpeta (" + nombres.join(" y ") + "). Revisá los datos y guardá.");
+  }
 }
 
-async function leerComprobantesPdf(archivoFactura, archivoSii) {
+/** Lee el PDF de la factura y/o el del SII (subidos o de la carpeta) y controla. `cuales` limita a uno de los dos;
+ * `nota` se muestra arriba de la tabla (p. ej. cuando se leyeron solos al abrir el paso). */
+async function leerComprobantesPdf(archivoFactura, archivoSii, cuales, nota) {
   limpiarAvisos();
-  const pdfFactura = pdfElegido(archivoFactura);
-  const pdfSii = pdfElegido(archivoSii);
+  const pdfFactura = !cuales || cuales.factura ? pdfElegido(archivoFactura) : null;
+  const pdfSii = !cuales || cuales.sii ? pdfElegido(archivoSii) : null;
   if (!pdfFactura && !pdfSii) { mostrarAviso("Elegí el PDF de la factura, el del SII o los dos.", "error"); return; }
-  const notas = [];
+  const notas = nota ? [nota] : [];
   if (pdfFactura) {
     const respuesta = await api("POST", "/api/comprobantes/factura-pdf", pdfFactura);
     if (!respuesta) return;

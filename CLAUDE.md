@@ -279,7 +279,9 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   comillas de «Copiar como ruta»). «Abrir carpeta» → `POST .../carpeta/abrir`: `negocio.carpeta_para_abrir` (422 si no
   existe en esta PC) y `server.abrir_en_explorador` (`os.startfile` en Windows). Va arriba del asistente (`pintarCarpeta`).
   En el paso de factura y SII, si hay carpeta, dos listas con sus PDF (`GET .../carpeta/pdfs` → `negocio.pdfs_de_carpeta`,
-  carpeta y subcarpetas directas; preelige «fc/factura» y «sii» por el nombre): el elegido se lee sin subirlo
+  carpeta y subcarpetas directas; preelige «fc/factura» y «sii» por el nombre). Al abrir el paso, lo preelegido que todavía
+  no está guardado (factura sin número, SII sin datos) se lee y controla solo, y elegir otro de la lista lo lee enseguida
+  (`cargarPdfsDeCarpeta` → `leerComprobantesPdf(..., cuales, nota)`): el elegido se lee sin subirlo
   (multipart con `expediente` + `archivo_carpeta` en las mismas rutas `/api/comprobantes/*-pdf`, `negocio.pdf_de_carpeta`
   solo acepta archivos de esa lista). El navegador no deja abrir «Elegir archivo» en una carpeta dada.
 - Carga en GDE (paso 7 del trámite): sin carátula (su número lo pone GDE al crear el expediente; el EX va en la
