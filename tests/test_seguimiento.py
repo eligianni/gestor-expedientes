@@ -73,6 +73,80 @@ class PruebaComunicaciones(ayudas.CasoConServidor):
         self.assertEqual(exp["instancia"]["texto"], "A la firma")
 
 
+class PruebaHiloDeComunicacion(ayudas.CasoConServidor):
+    """Cada comunicación se edita y suma actualizaciones (el hilo); una actualización puede resolverla o reabrirla."""
+
+    def setUp(self):
+        super().setUp()
+        self.con = db.conectar(self.entorno.ruta_base)
+        self.addCleanup(self.con.close)
+        self.exp = datos_prueba.armar_expediente_efia(self.con)
+        self.com = negocio.crear_comunicacion(self.con, {
+            "expediente_id": self.exp["id"], "fecha": "2026-11-20", "via": "Mail", "sentido": "ENVIADA",
+            "con_quien": "Depósito", "asunto": "Falta el remito firmado", "requiere_respuesta": True, "plazo_dias": 3})
+
+    def _ok(self, resp):
+        self.assertEqual(resp.estado, 200, resp.texto())
+        return resp.json()["datos"]
+
+    def _hilo(self):
+        lista = self._ok(self.servidor.get("/api/comunicaciones?expediente=%d" % self.exp["id"]))
+        return lista[0]
+
+    def test_editar_la_comunicacion(self):
+        editada = self._ok(self.servidor.put("/api/comunicaciones/%d" % self.com["id"], {
+            "version": self.com["version"], "cambios": {"asunto": "Falta el remito 29461 firmado", "requiere_respuesta": False}}))
+        self.assertEqual((editada["asunto"], editada["estado"]), ("Falta el remito 29461 firmado", "REGISTRADA"))
+        self.assertEqual(self.servidor.put("/api/comunicaciones/%d" % self.com["id"], {
+            "version": self.com["version"], "cambios": {"asunto": "otra"}}).estado, 409)
+        self.assertEqual(self.servidor.put("/api/comunicaciones/%d" % self.com["id"], {
+            "version": editada["version"], "cambios": {"asunto": ""}}).estado, 400)
+
+    def test_actualizaciones_en_hilo(self):
+        ruta = "/api/comunicaciones/%d/actualizaciones" % self.com["id"]
+        self._ok(self.servidor.post(ruta, {"version": self.com["version"], "fecha": "2026-11-25", "via": "Teléfono",
+                                           "sentido": "ENVIADA", "texto": "Volví a llamar; dicen que lo mandan el lunes."}))
+        hilo = self._hilo()
+        self.assertEqual([a["texto"] for a in hilo["actualizaciones"]], ["Volví a llamar; dicen que lo mandan el lunes."])
+        self.assertEqual((hilo["estado"], hilo["ultima_actividad"]), ("PENDIENTE", "2026-11-25"))
+        # El recordatorio cuenta desde la última actualización.
+        hoy = util.fecha_desde_texto("2026-11-27")
+        self.assertFalse([a for a in negocio.alertas(self.con, hoy=hoy) if a["tipo"] == "comunicacion_sin_responder"])
+        # Una respuesta que resuelve.
+        self._ok(self.servidor.post(ruta, {"version": hilo["version"], "fecha": "2026-11-28", "via": "Mail", "sentido": "RECIBIDA",
+                                           "texto": "Llegó el remito firmado.", "estado": "RESUELTA"}))
+        hilo = self._hilo()
+        self.assertEqual((hilo["estado"], hilo["fecha_resuelta"], hilo["resolucion"]), ("RESUELTA", "2026-11-28", "Llegó el remito firmado."))
+        self.assertEqual([a["fecha"] for a in hilo["actualizaciones"]], ["2026-11-25", "2026-11-28"])
+        # Reabrir con una nota interna; editar y anular una actualización (no se borra).
+        self._ok(self.servidor.post(ruta, {"version": hilo["version"], "fecha": "2026-11-30", "sentido": "NOTA",
+                                           "texto": "Vino sin sello: se pide de nuevo.", "estado": "PENDIENTE"}))
+        hilo = self._hilo()
+        self.assertEqual((hilo["estado"], hilo["fecha_resuelta"]), ("PENDIENTE", None))
+        primera = hilo["actualizaciones"][0]
+        editada = self._ok(self.servidor.put("/api/comunicaciones/actualizaciones/%d" % primera["id"], {
+            "version": primera["version"], "cambios": {"texto": "Llamé; lo mandan el lunes."}}))
+        self.assertEqual(editada["texto"], "Llamé; lo mandan el lunes.")
+        self.assertEqual(self.servidor.post("/api/comunicaciones/actualizaciones/%d/anular" % primera["id"],
+                                            {"version": editada["version"], "motivo": ""}).estado, 400)
+        self._ok(self.servidor.post("/api/comunicaciones/actualizaciones/%d/anular" % primera["id"],
+                                    {"version": editada["version"], "motivo": "Era de otro expediente"}))
+        hilo = self._hilo()
+        self.assertEqual([a["anulada"] for a in hilo["actualizaciones"]], [1, 0, 0])
+        acciones = [e[0] for e in self.con.execute(
+            "SELECT accion FROM evento WHERE tabla = 'comunicacion_actualizacion' ORDER BY id")]
+        self.assertEqual(acciones, ["ALTA", "ALTA", "ALTA", "MODIFICACION", "ANULACION"])
+
+    def test_validaciones_de_la_actualizacion(self):
+        ruta = "/api/comunicaciones/%d/actualizaciones" % self.com["id"]
+        base = {"version": self.com["version"], "fecha": "2026-11-25", "sentido": "ENVIADA", "via": "Mail"}
+        self.assertEqual(self.servidor.post(ruta, dict(base, texto="")).estado, 400)
+        self.assertEqual(self.servidor.post(ruta, dict(base, texto="x", sentido="OTRO")).estado, 400)
+        self.assertEqual(self.servidor.post(ruta, dict(base, texto="x", estado="ANULADA")).estado, 400)
+        anulada = negocio.anular_comunicacion(self.con, self.com["id"], self.com["version"], "duplicada")
+        self.assertEqual(self.servidor.post(ruta, dict(base, version=anulada["version"], texto="x")).estado, 422)
+
+
 class PruebaProveedores(ayudas.CasoConServidor):
 
     def setUp(self):

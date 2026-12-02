@@ -608,6 +608,26 @@ def comunicacion_anular(h, m, cuerpo):
     return 200, _ok(negocio.anular_comunicacion(h.conexion(), m.group("id"), datos.get("version"), datos.get("motivo")))
 
 
+def comunicacion_editar(h, m, cuerpo):
+    datos = leer_json(h, cuerpo)
+    return 200, _ok(negocio.editar_comunicacion(h.conexion(), m.group("id"), datos.get("version"), datos.get("cambios")))
+
+
+def actualizacion_agregar(h, m, cuerpo):
+    datos = leer_json(h, cuerpo)
+    return 200, _ok(negocio.agregar_actualizacion(h.conexion(), m.group("id"), datos.get("version"), datos))
+
+
+def actualizacion_editar(h, m, cuerpo):
+    datos = leer_json(h, cuerpo)
+    return 200, _ok(negocio.editar_actualizacion(h.conexion(), m.group("id"), datos.get("version"), datos.get("cambios")))
+
+
+def actualizacion_anular(h, m, cuerpo):
+    datos = leer_json(h, cuerpo)
+    return 200, _ok(negocio.anular_actualizacion(h.conexion(), m.group("id"), datos.get("version"), datos.get("motivo")))
+
+
 def proveedores_listar(h, m, cuerpo):
     return 200, _ok(negocio.listar_proveedores(h.conexion(), _consulta(h).get("buscar") or ""))
 
@@ -929,6 +949,10 @@ RUTAS = [
     ("POST", re.compile(r"/api/comunicaciones"), comunicacion_crear),
     ("POST", re.compile(r"/api/comunicaciones/(?P<id>\d+)/resolver"), comunicacion_resolver),
     ("POST", re.compile(r"/api/comunicaciones/(?P<id>\d+)/anular"), comunicacion_anular),
+    ("PUT", re.compile(r"/api/comunicaciones/(?P<id>\d+)"), comunicacion_editar),
+    ("POST", re.compile(r"/api/comunicaciones/(?P<id>\d+)/actualizaciones"), actualizacion_agregar),
+    ("PUT", re.compile(r"/api/comunicaciones/actualizaciones/(?P<id>\d+)"), actualizacion_editar),
+    ("POST", re.compile(r"/api/comunicaciones/actualizaciones/(?P<id>\d+)/anular"), actualizacion_anular),
     ("GET", re.compile(r"/api/proveedores"), proveedores_listar),
     ("GET", re.compile(r"/api/proveedores/(?P<sap>\w+)"), proveedor_ficha),
     ("PUT", re.compile(r"/api/proveedores/(?P<sap>\w+)"), proveedor_editar),

@@ -9,7 +9,7 @@ def ctx_servicio(**cambios):
         "efector": "HBI", "sigla": "HBI", "oc": "4500585442", "concepto_corto": "MANT. GRUP. ELECT.", "centavos": 325255690,
         "periodo": "2026-09", "periodo_desde": "2026-09-01", "periodo_hasta": "2026-09-30", "dia_inicio": 1,
         "tipo_oc": "SERVICIO", "fecha_base_remitos": "2026-09-30", "cantidades": [{"pos": 1, "cantidad": "1"}],
-        "fecha_factura": "2026-10-03", "expediente": "EX-2026-12345678- -INSSJP-GESP#INSSJP",
+        "fecha_factura": "2026-10-03", "fecha_ingreso_sii": "2026-10-06", "expediente": "EX-2026-12345678- -INSSJP-GESP#INSSJP",
         "remitos_detalle": [{"numero": "0001-00000552", "fecha": "2026-09-30", "renglones": [{"pos": 1, "cantidad": "1"}]}],
     }
     ctx.update(cambios)
@@ -55,9 +55,15 @@ class PruebaFacturaSap(unittest.TestCase):
             "fecha_documento": "01.09.2026", "importe": "3.252.556,90",
             "texto": "HBI - OC 4500585442 - MANT. GRUP. ELECT. - 09/26", "largo_texto": 48, "aviso_largo": None,
             "asignacion": "OC 4500585442", "txt_cabecera_ingreso": "0000-0000-0000000-0",
-            "txt_cabecera": "09/26 HBI OC 4500585442", "clase": "KE", "fecha_contabilizacion": "03.10.2026",
+            "txt_cabecera": "09/26 HBI OC 4500585442", "clase": "KE", "fecha_contabilizacion": "06.10.2026",
             "texto_breve": "MANT. GRUP. ELECT. - 09/26", "expediente": "EX-2026-12345678- -INSSJP-GESP#INSSJP",
+            "falta_fecha_sii": None,
         })
+
+    def test_fecha_de_contabilizacion_es_el_ingreso_al_sii(self):
+        sap = textos.factura_sap(ctx_servicio(fecha_ingreso_sii=""), 50)
+        self.assertEqual(sap["fecha_contabilizacion"], "")
+        self.assertEqual(sap["falta_fecha_sii"], "Falta la fecha de ingreso al SII (paso «Factura y SII»): es la fecha de contabilización.")
 
     def test_sin_expediente_o_sin_fecha_de_factura(self):
         with self.assertRaises(textos.TextoIncompleto) as error:

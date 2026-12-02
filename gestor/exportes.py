@@ -283,7 +283,7 @@ def filas_factura_sap(con, entrega_id):
             f.get("texto", ""), f.get("asignacion", ""), f.get("txt_cabecera_ingreso", ""), f.get("txt_cabecera", ""),
             f.get("clase", ""), f.get("texto_breve", ""), tramite.get("factura_sap_doc") or "",
             {"PRELIMINAR": "Preliminar", "DEFINITIVA": "Definitiva"}.get(tramite.get("factura_sap_estado"), "Sin ingresar"),
-            x.get("factura_sap_error") or "",
+            x.get("factura_sap_error") or f.get("falta_fecha_sii") or "",
         ])
     return filas
 

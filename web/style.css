@@ -752,6 +752,15 @@ button.enlace:hover { background: none; color: var(--primario-hover); }
 .comunicacion-acciones { margin-left: auto; display: flex; gap: 6px; }
 .comunicacion-detalle { margin: 6px 0 0; white-space: pre-wrap; }
 .comunicacion-meta { margin: 6px 0 0; font-size: 12.5px; color: var(--texto-suave); }
+.hilo { margin: 10px 0 0; padding: 10px 0 0 14px; border-top: 1px solid var(--borde); }
+.hilo-lista { list-style: none; margin: 0 0 8px; padding: 0 0 0 12px; border-left: 2px solid var(--borde-fuerte); }
+.hilo-item { margin: 0 0 10px; padding: 8px 12px; border-radius: var(--radio); background: var(--superficie-hundida); }
+.hilo-item.hilo-recibida { background: var(--info-fondo); }
+.hilo-item.hilo-nota { background: var(--neutro-fondo); }
+.hilo-item.anulada { opacity: 0.65; }
+.hilo-item.anulada .hilo-texto { text-decoration: line-through; }
+.hilo-cabecera { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.hilo-texto { margin: 4px 0 0; white-space: pre-wrap; }
 .grilla-comunicacion { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px 14px; }
 .grilla-comunicacion .campo { max-width: none; }
 .componer-comunicacion { background: var(--superficie-hundida); }
@@ -793,3 +802,7 @@ button.kpi:hover { background: var(--superficie-hundida); border-color: var(--bo
 .contacto > button { grid-column: 2; justify-self: start; }
 .contacto.inactivo { opacity: 0.6; }
 .lista-requisitos { list-style: none; margin: 0 0 16px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+
+/* Remitos: cantidad que se pasa de lo que queda del renglón */
+.aviso-exceso { margin: 8px 0 0; padding: 8px 12px; border-radius: var(--radio); background: var(--error-fondo); color: var(--error); font-weight: 600; }
+.tabla-cantidades input[aria-invalid="true"] { border-color: var(--error); background: var(--error-fondo); }

@@ -481,7 +481,8 @@ def entrada_sap(ctx):
 
 
 def factura_sap(ctx, limite):
-    """Ingreso de la factura: los textos de `textos_sap` sin la transacción, más el expediente y la fecha de la factura."""
+    """Ingreso de la factura: los textos de `textos_sap` sin la transacción, más el expediente y la fecha de contabilización
+    (la de ingreso al SII)."""
     if not ctx.get("expediente"):
         raise TextoIncompleto("Falta cargar el N° de expediente (EX) en la caratulación.")
     if not ctx.get("fecha_factura"):
@@ -492,6 +493,10 @@ def factura_sap(ctx, limite):
         "fecha_documento": ingreso["fecha_documento"], "importe": ingreso["importe"], "texto": ingreso["texto"],
         "largo_texto": ingreso["largo_texto"], "aviso_largo": ingreso["aviso_largo"], "asignacion": ingreso["asignacion"],
         "txt_cabecera_ingreso": TXT_CABECERA_INGRESO, "txt_cabecera": sap["contabilizada"]["txt_cabecera"],
-        "clase": ingreso["clase"], "fecha_contabilizacion": _fecha_sap_iso(ctx["fecha_factura"]),
+        # La fecha de contabilización es la de ingreso al SII (se tipea en «Factura y SII»; solo sirve para esto).
+        "clase": ingreso["clase"],
+        "fecha_contabilizacion": _fecha_sap_iso(ctx["fecha_ingreso_sii"]) if ctx.get("fecha_ingreso_sii") else "",
         "texto_breve": sap["entrada"]["texto_breve"], "expediente": ctx["expediente"],
+        "falta_fecha_sii": None if ctx.get("fecha_ingreso_sii")
+        else "Falta la fecha de ingreso al SII (paso «Factura y SII»): es la fecha de contabilización.",
     }
