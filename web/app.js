@@ -3077,6 +3077,8 @@ async function pintarPaso3() {
       el("div", { clase: "acciones" },
         el("button", { type: "submit", texto: "Guardar factura y SII" }),
         el("button", { type: "button", clase: "secundario", texto: "Volver a controlar", onclick: () => revisarComprobantes() }),
+        factura.numero || expEstado.exp.factura ? el("button", { type: "button", clase: "secundario boton-peligro", texto: "Quitar factura…",
+          onclick: () => abrirDialogoQuitarFactura() }) : null,
         botonSiguiente())));
   actualizarComparacion();
   const siiGuardado = expEstado.exp.datos.sii || {};
@@ -3262,6 +3264,39 @@ async function analizarSii() {
   const notas = [];
   usarSii(sii, notas);
   await revisarComprobantes(false, notas);
+}
+
+/** Confirmación para quitar la factura cargada por error (y, si se marca, los datos del SII). */
+function abrirDialogoQuitarFactura() {
+  const anterior = document.getElementById("dialogo-quitar-factura");
+  if (anterior) anterior.remove();
+  const exp = expEstado.exp;
+  const factura = exp.datos.factura || {};
+  const conSii = el("input", { type: "checkbox", id: "quitar-con-sii" });
+  const descripcion = "la factura " + (factura.numero || exp.factura || "")
+    + (Number.isInteger(factura.centavos) ? " por $ " + formatoPesos(factura.centavos) : "");
+  const dialogo = el("dialog", { id: "dialogo-quitar-factura", clase: "dialogo dialogo-mediano", "aria-labelledby": "quitar-factura-titulo" },
+    el("div", { clase: "dialogo-encabezado" },
+      el("h2", { id: "quitar-factura-titulo", texto: "¿Quitar " + descripcion + "?" }),
+      el("p", { clase: "texto-suave", texto: "Se quitan sus datos del expediente para cargar la correcta. Queda registrado en el historial."
+        + (exp.estado === "CONTROLADO" ? " El expediente vuelve a «en proceso»: sin factura no está controlado (el EX se conserva)." : "") })),
+    el("div", { clase: "dialogo-cuerpo" }, el("div", { clase: "campo campo-casilla" }, conSii,
+      el("label", { for: "quitar-con-sii", texto: "Quitar también los datos de la carga en el SII (código de trámite, fecha de ingreso…)" }))),
+    el("div", { clase: "acciones dialogo-acciones" },
+      el("button", { type: "button", clase: "boton-peligro-lleno", texto: "Sí, quitar la factura", onclick: async () => {
+        estado.recargar = () => { dialogo.close(); abrirExpediente(exp.id, expEstado.paso); };
+        const actualizado = await api("POST", "/api/expedientes/" + exp.id + "/factura/quitar", { version: exp.version, con_sii: conSii.checked });
+        if (!actualizado) { avisoEnDialogo(dialogo, ultimoError()); return; }
+        dialogo.close();
+        expEstado.exp = actualizado;
+        pintarEncabezadoAsistente();
+        pintarPaso3();
+        mostrarAviso("Factura quitada" + (conSii.checked ? " (y los datos del SII)" : "") + ". Ya podés cargar la correcta.", "exito");
+      } }),
+      el("button", { type: "button", clase: "secundario", texto: "Cancelar", onclick: () => dialogo.close() })));
+  dialogo.addEventListener("close", () => dialogo.remove());
+  document.body.append(dialogo);
+  dialogo.showModal();
 }
 
 async function guardarFactura(evento) {

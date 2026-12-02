@@ -1352,6 +1352,42 @@ def anular_expediente(con, id_expediente, version, motivo):
     return obtener_expediente(con, id_expediente)
 
 
+# Con la factura ya en firma, firmada o en una entrega no se quita: el trámite siguió con ella.
+_ESTADOS_SIN_QUITAR_FACTURA = ("EN_FIRMA", "FIRMADO", "COMPLETO", "ENVIADO", "CONTABILIZADO", "CERRADO", "FINALIZADO")
+
+
+def quitar_factura(con, id_expediente, version, con_sii=False):
+    """Quita la factura cargada por error (y, si se pide, los datos del SII). No se puede si la factura ya está ingresada
+    en SAP, si el expediente pasó a la firma o está en una entrega. Un CONTROLADO vuelve atrás (BORRADOR, o PARA_FACTURAR
+    en un correctivo): sin factura no está controlado. El EX y los demás datos quedan."""
+    version = _version(version)
+    with db.transaccion(con):
+        actual = _leer_expediente(con, id_expediente)
+        _no_anulado(actual)
+        contenido = _datos_de(actual)
+        if not contenido.get("factura") and not actual.get("factura"):
+            raise ErrorNegocio("El expediente %s no tiene factura cargada." % actual["id"])
+        tramite = contenido.get("tramite") or {}
+        if tramite.get("factura_sap_doc"):
+            raise ErrorNegocio("La factura ya está ingresada en SAP (documento %s): primero hay que anularla en SAP."
+                               % tramite["factura_sap_doc"])
+        if actual["estado"] in _ESTADOS_SIN_QUITAR_FACTURA or actual.get("entrega_id"):
+            raise ErrorNegocio("El expediente %s ya está %s: la factura no se puede quitar." % (
+                actual["id"], "en una entrega" if actual.get("entrega_id") else "en " + actual["estado"].replace("_", " ").lower()))
+        contenido["factura"] = {}
+        if con_sii:
+            contenido["sii"] = {}
+        tramite.pop("factura_sap", None)
+        if tramite:
+            contenido["tramite"] = tramite
+        columnas = {"factura": "", "datos": contenido, "actualizado": db.ahora_utc()}
+        if actual["estado"] == "CONTROLADO":
+            columnas["estado"] = "PARA_FACTURAR" if actual["tipo"] == "CORRECTIVO" else "BORRADOR"
+        contenido["historial"].append(_entrada_historial("QUITAR_FACTURA", columnas.get("estado", actual["estado"])))
+        db.actualizar_con_version(con, "expediente", {"id": actual["id"]}, version, columnas)
+    return obtener_expediente(con, id_expediente)
+
+
 def listar_expedientes(con, estado=None, tipo=None, periodo=None, sap=None, entrega=None, efector=None):
     """Expedientes (sin `datos`) con la razón social del proveedor, filtrados por los parámetros dados."""
     sql = (

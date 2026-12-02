@@ -854,6 +854,11 @@ def remitos_pegar(h, m, cuerpo):
     ))
 
 
+def expediente_quitar_factura(h, m, cuerpo):
+    datos = leer_json(h, cuerpo)
+    return 200, _ok(negocio.quitar_factura(h.conexion(), m.group("id"), datos.get("version"), bool(datos.get("con_sii"))))
+
+
 def expediente_anular(h, m, cuerpo):
     datos = leer_json(h, cuerpo)
     return 200, _ok(negocio.anular_expediente(h.conexion(), m.group("id"), datos.get("version"), datos.get("motivo")))
@@ -922,6 +927,7 @@ RUTAS = [
     ("POST", re.compile(r"/api/expedientes/(?P<id>\d+)/tramite"), expediente_tramite),
     ("GET", re.compile(r"/api/expedientes/(?P<id>\d+)/tramite"), expediente_tramite_textos),
     ("POST", re.compile(r"/api/expedientes/(?P<id>\d+)/a-centralizada"), expediente_a_centralizada),
+    ("POST", re.compile(r"/api/expedientes/(?P<id>\d+)/factura/quitar"), expediente_quitar_factura),
     ("GET", re.compile(r"/api/centralizadas/comunes"), centralizadas_comunes),
     ("POST", re.compile(r"/api/centralizadas/comunes/convertir"), centralizadas_comunes_convertir),
     ("PUT", re.compile(r"/api/expedientes/(?P<id>\d+)/carpeta"), expediente_carpeta),
