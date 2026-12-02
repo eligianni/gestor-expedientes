@@ -44,6 +44,9 @@
   --neutro-fondo: #EEF1F5;
   --naranja: #C2410C;
   --foco: #1F4E8C;
+  --atencion: #C2185B;
+  --atencion-fondo: #FCE4EC;
+  --atencion-halo: rgba(194, 24, 91, 0.35);
 
   --fuente: "Inter", "Segoe UI", system-ui, sans-serif;
   --fuente-mono: Consolas, "Cascadia Mono", monospace;
@@ -752,6 +755,15 @@ button.enlace:hover { background: none; color: var(--primario-hover); }
 .comunicacion-acciones { margin-left: auto; display: flex; gap: 6px; }
 .comunicacion-detalle { margin: 6px 0 0; white-space: pre-wrap; }
 .comunicacion-meta { margin: 6px 0 0; font-size: 12.5px; color: var(--texto-suave); }
+.hilo { margin: 10px 0 0; padding: 10px 0 0 14px; border-top: 1px solid var(--borde); }
+.hilo-lista { list-style: none; margin: 0 0 8px; padding: 0 0 0 12px; border-left: 2px solid var(--borde-fuerte); }
+.hilo-item { margin: 0 0 10px; padding: 8px 12px; border-radius: var(--radio); background: var(--superficie-hundida); }
+.hilo-item.hilo-recibida { background: var(--info-fondo); }
+.hilo-item.hilo-nota { background: var(--neutro-fondo); }
+.hilo-item.anulada { opacity: 0.65; }
+.hilo-item.anulada .hilo-texto { text-decoration: line-through; }
+.hilo-cabecera { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.hilo-texto { margin: 4px 0 0; white-space: pre-wrap; }
 .grilla-comunicacion { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px 14px; }
 .grilla-comunicacion .campo { max-width: none; }
 .componer-comunicacion { background: var(--superficie-hundida); }
@@ -793,3 +805,32 @@ button.kpi:hover { background: var(--superficie-hundida); border-color: var(--bo
 .contacto > button { grid-column: 2; justify-self: start; }
 .contacto.inactivo { opacity: 0.6; }
 .lista-requisitos { list-style: none; margin: 0 0 16px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+
+/* Remitos: cantidad que se pasa de lo que queda del renglón */
+.aviso-exceso { margin: 8px 0 0; padding: 8px 12px; border-radius: var(--radio); background: var(--error-fondo); color: var(--error); font-weight: 600; }
+.tabla-cantidades input[aria-invalid="true"] { border-color: var(--error); background: var(--error-fondo); }
+
+/* Anotaciones y «!» de atención (rosa, late suave; quieto con movimiento reducido) */
+.atencion-signo { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; flex: none;
+  background: var(--atencion); color: var(--primario-texto); font-size: 12px; font-weight: 800; line-height: 1;
+  vertical-align: middle; animation: latido 2.4s ease-in-out infinite; }
+.atencion-signo.quieto { animation: none; }
+@keyframes latido {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 var(--atencion-halo); }
+  50% { transform: scale(1.12); box-shadow: 0 0 0 5px transparent; }
+}
+.atencion-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 2px 10px 2px 4px; border-radius: 999px;
+  border: 1px solid var(--atencion); background: var(--atencion-fondo); color: var(--atencion); font-size: 12.5px; font-weight: 650;
+  box-shadow: none; vertical-align: middle; }
+.atencion-chip:hover { background: var(--atencion-fondo); color: var(--atencion); filter: brightness(0.97); }
+.celda-proveedor .atencion-signo { margin-left: 2px; }
+.anotaciones { list-style: none; margin: 12px 0 0; padding: 0; }
+.anotacion { margin-bottom: 10px; padding: 10px 14px; border: 1px solid var(--borde); border-radius: var(--radio-panel); background: var(--superficie); }
+.anotacion.importante { border-color: var(--atencion); box-shadow: inset 3px 0 0 var(--atencion); background: var(--atencion-fondo); }
+.anotacion-resuelta .anotacion-texto { color: var(--texto-suave); text-decoration: line-through; }
+.anotacion-anulada { opacity: 0.6; }
+.anotacion-anulada .anotacion-texto { text-decoration: line-through; }
+.anotacion-cabecera { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.anotacion-cabecera .campo-casilla { margin: 0; }
+.anotacion-texto { margin: 6px 0 0; white-space: pre-wrap; }
+@media (prefers-reduced-motion: reduce) { .atencion-signo { animation: none; } }

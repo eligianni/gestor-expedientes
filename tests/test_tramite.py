@@ -72,6 +72,13 @@ class PruebaTramite(ayudas.CasoConServidor):
         textos = self.servidor.get("/api/expedientes/%d/tramite" % self.exp["id"]).json()["datos"]
         self.assertEqual(textos["caratulacion"]["codigo_tramite"], "PAMI00058")
         self.assertEqual(textos["factura_sap"]["expediente"], EX)
+        self.assertEqual(textos["factura_sap"]["fecha_contabilizacion"], "")
+        self.assertIn("ingreso al SII", textos["factura_sap"]["falta_fecha_sii"])
+        sii = dict(self.exp["datos"]["sii"], fecha_ingreso="2026-09-15")
+        negocio.actualizar_expediente(self.con, self.exp["id"], self.exp["version"], {"datos": {"sii": sii}})
+        textos = self.servidor.get("/api/expedientes/%d/tramite" % self.exp["id"]).json()["datos"]
+        self.assertEqual((textos["factura_sap"]["fecha_contabilizacion"], textos["factura_sap"]["falta_fecha_sii"]),
+                         ("15.09.2026", None))
         self.assertEqual(textos["entrada_sap"]["tipo"], "SERVICIO")
         self.assertIn("CERTIFICADO DE VALIDACIÓN", textos["referencia_cv"])
         self.assertIn("AUTORIZO", textos["autorizacion"]["cuerpo"])

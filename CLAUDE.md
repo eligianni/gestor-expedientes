@@ -114,6 +114,7 @@ usa solo `var(--...)`. Sin modo oscuro.
 | `--neutro-fondo` | `#EEF1F5` | fuera de vigencia, hover, pastilla neutra |
 | `--naranja` | `#C2410C` | borde OC por vencer |
 | `--foco` | `#1F4E8C` | `outline: 3px solid var(--foco); outline-offset: 2px` |
+| `--atencion` / `--atencion-fondo` | `#C2185B` / `#FCE4EC` | «!» rosa de anotación importante (`--atencion-halo` para el latido) |
 
 - **Tipo:** Inter guardada en `web/fuentes/inter.woff2` (OFL, licencia al lado), con `"Segoe UI", system-ui` de respaldo;
   cuerpo 14px/1.55; títulos 22/17/16px peso 700/650; encabezados de tabla 12px; mono `Consolas` 14px;
@@ -125,6 +126,7 @@ usa solo `var(--...)`. Sin modo oscuro.
 - **Estados:** pastillas (`.pastilla .pastilla-<tono>`) con la palabra siempre visible; calendario con letra (`-` `V` `C` `P`
   `A` `M` `·`) y marcas ● ◆. Nunca solo color.
 - **Motion:** solo transiciones de color de 120ms `ease-out`; `transition: none` con `prefers-reduced-motion: reduce`.
+  Única animación: el «!» de atención (`.atencion-signo`, `@keyframes latido`, 2.4s, muy suave), quieto con movimiento reducido.
 
 ## Environment
 
@@ -195,6 +197,10 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
 - OC «Acciones pendientes» (`faltantesOC` en `app.js`): falta el PDF (`negocio.ocs_con_pdf`, `listar_oc.pdf_cargado`) o el
   concepto corto; ambos llevan (*) en la ventana de edición (que también tiene la carga del PDF) y sin ellos «Nuevo
   expediente» de la ficha está deshabilitado. La ficha no muestra GDE del PDF, concepto corto ni día de inicio (solo al editar).
+- Cantidad del remito excedida: el expediente no puede consumir de un renglón más que `disponible_por_renglon` (saldo
+  de la OC + lo que ya consume; en centralizadas, por efector; viene en `obtener_expediente`). `negocio._controlar_excedente`
+  lo impide (422) al cargar o editar remitos, solo si la cantidad sube (bajar siempre se puede); en pantalla la columna
+  «Queda» y `revisarExcesos` avisan mientras se escribe y no dejan guardar. El consumo a mano no se controla.
 - Paso 2 (remitos): una tarjeta por remito nuevo (`tarjetaRemitoNuevo`: N°, fecha, fecha de firma, equipo en comodato y,
   ahí mismo, la cantidad de cada renglón), hasta `negocio.MAX_REMITOS` (20); va por `POST .../remitos/pegar` con
   `remitos: [{..., items: [{pos, cantidad}]}]` (`negocio._items_del_formulario`; el texto pegado sigue aceptado). Un número
@@ -261,8 +267,9 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
 - Expediente COMÚN = trámite en el orden real (`PASOS_TRAMITE` en `app.js`, contenedores 1, 2, 8, 9, 3, 10–14): OC y
   período → remitos → CV (en firma + N° GDE) → ingreso en SAP (MIGO por remito / ML81N con el período validado y centro
   HBI/HUR, `textos.entrada_sap`) → factura y SII → caratulación (controles en orden + datos de `parametros.caratulacion`
-  + EX; BORRADOR → CONTROLADO) → carga en GDE → factura en SAP (`textos.factura_sap`: fecha de contabilización = emisión
-  de la factura, txt cabecera con ceros y después `MM/AA HBI OC n`, EX) → autorización (en firma → EN_FIRMA, N° GDE →
+  + EX; BORRADOR → CONTROLADO) → carga en GDE → factura en SAP (`textos.factura_sap`: fecha de contabilización = fecha de
+  ingreso al SII, que se tipea en «Factura y SII» y se guarda en `datos.sii.fecha_ingreso` — no es dato del SII para los
+  controles: `controles._sii` y `revisar_comprobantes` la ignoran; sin ella `falta_fecha_sii`), txt cabecera con ceros y después `MM/AA HBI OC n`, EX) → autorización (en firma → EN_FIRMA, N° GDE →
   FIRMADO) → cierre (constancia de contabilización + pase → COMPLETO). Todo por `POST /api/expedientes/<id>/tramite`
   (`negocio.tramitar`, marcas con fecha en `datos.tramite`) y `GET .../tramite` (`negocio.textos_del_tramite`, no falla:
   `<clave>_error`). Correctivo, eventual y centralizada siguen con su asistente. La entrega acepta FIRMADO o COMPLETO
@@ -272,7 +279,9 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   comillas de «Copiar como ruta»). «Abrir carpeta» → `POST .../carpeta/abrir`: `negocio.carpeta_para_abrir` (422 si no
   existe en esta PC) y `server.abrir_en_explorador` (`os.startfile` en Windows). Va arriba del asistente (`pintarCarpeta`).
   En el paso de factura y SII, si hay carpeta, dos listas con sus PDF (`GET .../carpeta/pdfs` → `negocio.pdfs_de_carpeta`,
-  carpeta y subcarpetas directas; preelige «fc/factura» y «sii» por el nombre): el elegido se lee sin subirlo
+  carpeta y subcarpetas directas; preelige «fc/factura» y «sii» por el nombre). Al abrir el paso, lo preelegido que todavía
+  no está guardado (factura sin número, SII sin datos) se lee y controla solo, y elegir otro de la lista lo lee enseguida
+  (`cargarPdfsDeCarpeta` → `leerComprobantesPdf(..., cuales, nota)`): el elegido se lee sin subirlo
   (multipart con `expediente` + `archivo_carpeta` en las mismas rutas `/api/comprobantes/*-pdf`, `negocio.pdf_de_carpeta`
   solo acepta archivos de esa lista). El navegador no deja abrir «Elegir archivo» en una carpeta dada.
 - Carga en GDE (paso 7 del trámite): sin carátula (su número lo pone GDE al crear el expediente; el EX va en la
@@ -294,7 +303,12 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   blueprint: `db.TABLAS` sigue con 8; se crean al arrancar). Comunicaciones (`negocio.crear_comunicacion`,
   `resolver_comunicacion`, `anular_comunicacion` con motivo y evento ANULACION; `/api/comunicaciones[...]`): de un
   expediente o generales de un proveedor; con «pendiente de respuesta» quedan PENDIENTE y, pasados `plazo_dias`, salen en
-  Inicio (`_alertas_comunicaciones`). Proveedores: `listar_proveedores`, `ficha_proveedor` (contactos, OC, expedientes,
+  Inicio (`_alertas_comunicaciones`). Cada comunicación se edita (`editar_comunicacion`, `PUT /api/comunicaciones/<id>`) y
+  tiene un hilo de actualizaciones (tabla `comunicacion_actualizacion`, también en `ESQUEMA_SEGUIMIENTO`; enviada, recibida
+  o nota interna): `agregar_actualizacion` (`POST .../<id>/actualizaciones`, con `estado` RESUELTA la resuelve y con
+  PENDIENTE la reabre), `editar_actualizacion` / `anular_actualizacion` (`/api/comunicaciones/actualizaciones/<id>`, no se
+  borran). El recordatorio cuenta desde `ultima_actividad`; en `app.js`: `hiloComunicacion`, `formularioActualizacion`.
+  Proveedores: `listar_proveedores`, `ficha_proveedor` (contactos, OC, expedientes,
   comunicaciones), `editar_proveedor` (CUIT, mail, notas), contactos con baja (`activo`, no se borran). La ficha del
   expediente trae `etapas` (`negocio.ETAPAS`, 8) e `instancia` (En proceso, A la firma, Controlado, Firmado, Completo…)
   y `comunicaciones_pendientes`; `listar_expedientes` agrega `avance`, `instancia`, `importe_centavos` y pendientes. En
@@ -305,6 +319,16 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   centralizadas, por efector). No reclama meses sin validar (calendario y tablero pasan esos meses a «fuera»), no avisa
   que vence ni que se agota, y se marca «Cerrada · consumida» en la lista y la ficha de la OC, el calendario y el tablero
   (`cerrada` en `listar_oc`, `ficha_oc`, `calendario` y `tablero_centralizadas`).
+- Anotaciones del expediente: solapa «Anotaciones» al lado de «Historial» (`panelAnotaciones` en `app.js`), tabla
+  `anotacion` en `db.ESQUEMA_SEGUIMIENTO` (`listar_anotaciones`, `crear_anotacion`, `editar_anotacion` con `resuelta`,
+  `anular_anotacion`; `/api/expedientes/<id>/anotaciones`, `/api/anotaciones/<id>[/anular]`). Las importantes abiertas
+  (`anotaciones_importantes` en `obtener_expediente` y `listar_expedientes`) muestran el «!» rosa (`signoAtencion`) en la
+  solapa, el título y la lista. «Dejar pendiente» / «Reanudar» se movieron a esa solapa (`panelPendiente`); el paso de
+  estado solo avisa.
+- Quitar la factura cargada por error: «Quitar factura…» en «Factura y SII» (`abrirDialogoQuitarFactura`, con confirmación
+  y casilla para quitar también el SII) → `POST /api/expedientes/<id>/factura/quitar` → `negocio.quitar_factura`: vacía
+  `datos.factura` y la columna `factura`, historial QUITAR_FACTURA; un CONTROLADO vuelve a BORRADOR (PARA_FACTURAR en
+  correctivo) y conserva el EX. No se puede con la factura ya en SAP (`factura_sap_doc`), en firma o después, ni en una entrega.
 - Los expedientes no se borran: «Anular expediente» (arriba del asistente, `abrirDialogoAnular`) pide un motivo y llama a
   `POST /api/expedientes/<id>/anular`; queda ANULADO y deja de contar para consumo y controles.
 - Consumo a mano: meses ya facturados sin remitos → `datos.consumo_manual` del expediente

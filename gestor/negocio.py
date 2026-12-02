@@ -1023,8 +1023,13 @@ def obtener_expediente(con, id_expediente):
                                    and oc_es_centralizada(con, db.leer_fila(con, "oc", {"numero": fila["oc"]})))
     fila["etapas"] = etapas_del_expediente(fila)
     fila["instancia"] = instancia_del_expediente(fila)
+    fila["disponible_por_renglon"] = {str(pos): _cantidad_texto(c) for pos, c in disponible_por_renglon(con, fila).items()}
     fila["comunicaciones_pendientes"] = con.execute(
         "SELECT COUNT(*) FROM comunicacion WHERE expediente_id = ? AND estado = 'PENDIENTE'", (fila["id"],)).fetchone()[0]
+    abiertas, importantes = con.execute(
+        "SELECT COUNT(*), COALESCE(SUM(importante), 0) FROM anotacion WHERE expediente_id = ? AND estado = 'ABIERTA'",
+        (fila["id"],)).fetchone()
+    fila["anotaciones_abiertas"], fila["anotaciones_importantes"] = abiertas, importantes
     return fila
 
 
@@ -1116,6 +1121,8 @@ def actualizar_expediente(con, id_expediente, version, cambios):
             columnas.setdefault("periodo_hasta", util.iso(limites.hasta))
         contenido = _datos_de(actual)
         contenido.update(copy.deepcopy(nuevos_datos))
+        if "remitos" in nuevos_datos:
+            _controlar_excedente(con, actual, contenido)
         if "factura" in nuevos_datos:
             columnas["factura"] = numero_factura_normalizado(nuevos_datos["factura"].get("numero"))
         accion = "PERIODO_MANUAL" if columnas.get("periodo_manual") == 1 and "periodo" in columnas else "EDICION"
@@ -1311,6 +1318,7 @@ def pegar_remitos(con, id_expediente, version, texto, es_equipo_comodato=False, 
         if len(contenido["remitos"]) > MAX_REMITOS:
             raise ErrorValidacion("Un expediente puede tener hasta %d remitos (quedarían %d)."
                                   % (MAX_REMITOS, len(contenido["remitos"])))
+        _controlar_excedente(con, actual, contenido)
         oc = db.leer_fila(con, "oc", {"numero": actual["oc"]}) if actual.get("oc") else None
         sugerido = periodo_sugerido(oc, contenido["remitos"])
         columnas = {}
@@ -1348,6 +1356,42 @@ def anular_expediente(con, id_expediente, version, motivo):
     return obtener_expediente(con, id_expediente)
 
 
+# Con la factura ya en firma, firmada o en una entrega no se quita: el trámite siguió con ella.
+_ESTADOS_SIN_QUITAR_FACTURA = ("EN_FIRMA", "FIRMADO", "COMPLETO", "ENVIADO", "CONTABILIZADO", "CERRADO", "FINALIZADO")
+
+
+def quitar_factura(con, id_expediente, version, con_sii=False):
+    """Quita la factura cargada por error (y, si se pide, los datos del SII). No se puede si la factura ya está ingresada
+    en SAP, si el expediente pasó a la firma o está en una entrega. Un CONTROLADO vuelve atrás (BORRADOR, o PARA_FACTURAR
+    en un correctivo): sin factura no está controlado. El EX y los demás datos quedan."""
+    version = _version(version)
+    with db.transaccion(con):
+        actual = _leer_expediente(con, id_expediente)
+        _no_anulado(actual)
+        contenido = _datos_de(actual)
+        if not contenido.get("factura") and not actual.get("factura"):
+            raise ErrorNegocio("El expediente %s no tiene factura cargada." % actual["id"])
+        tramite = contenido.get("tramite") or {}
+        if tramite.get("factura_sap_doc"):
+            raise ErrorNegocio("La factura ya está ingresada en SAP (documento %s): primero hay que anularla en SAP."
+                               % tramite["factura_sap_doc"])
+        if actual["estado"] in _ESTADOS_SIN_QUITAR_FACTURA or actual.get("entrega_id"):
+            raise ErrorNegocio("El expediente %s ya está %s: la factura no se puede quitar." % (
+                actual["id"], "en una entrega" if actual.get("entrega_id") else "en " + actual["estado"].replace("_", " ").lower()))
+        contenido["factura"] = {}
+        if con_sii:
+            contenido["sii"] = {}
+        tramite.pop("factura_sap", None)
+        if tramite:
+            contenido["tramite"] = tramite
+        columnas = {"factura": "", "datos": contenido, "actualizado": db.ahora_utc()}
+        if actual["estado"] == "CONTROLADO":
+            columnas["estado"] = "PARA_FACTURAR" if actual["tipo"] == "CORRECTIVO" else "BORRADOR"
+        contenido["historial"].append(_entrada_historial("QUITAR_FACTURA", columnas.get("estado", actual["estado"])))
+        db.actualizar_con_version(con, "expediente", {"id": actual["id"]}, version, columnas)
+    return obtener_expediente(con, id_expediente)
+
+
 def listar_expedientes(con, estado=None, tipo=None, periodo=None, sap=None, entrega=None, efector=None):
     """Expedientes (sin `datos`) con la razón social del proveedor, filtrados por los parámetros dados."""
     sql = (
@@ -1375,6 +1419,8 @@ def listar_expedientes(con, estado=None, tipo=None, periodo=None, sap=None, entr
     sql += " ORDER BY e.periodo DESC, e.id DESC"
     pendientes = dict(con.execute("SELECT expediente_id, COUNT(*) FROM comunicacion WHERE estado = 'PENDIENTE' "
                                   "AND expediente_id IS NOT NULL GROUP BY expediente_id").fetchall())
+    importantes = dict(con.execute("SELECT expediente_id, COUNT(*) FROM anotacion WHERE estado = 'ABIERTA' AND importante = 1 "
+                                   "GROUP BY expediente_id").fetchall())
     filas = []
     for fila in con.execute(sql, parametros):
         dic = dict(fila)
@@ -1387,6 +1433,7 @@ def listar_expedientes(con, estado=None, tipo=None, periodo=None, sap=None, entr
         centavos = (datos.get("factura") or {}).get("centavos")
         dic["importe_centavos"] = centavos if isinstance(centavos, int) and not isinstance(centavos, bool) else None
         dic["comunicaciones_pendientes"] = pendientes.get(dic["id"], 0)
+        dic["anotaciones_importantes"] = importantes.get(dic["id"], 0)
         del dic["datos"]
         filas.append(dic)
     return filas
@@ -1545,6 +1592,42 @@ def _consumo(con, oc, efector=None):
             "por_periodo": {p: _cantidad_texto(c) for p, c in sorted(por_periodo.items())},
         })
     return filas
+
+
+def disponible_por_renglon(con, exp):
+    """{pos: cantidad} que el expediente puede consumir de cada renglón con cantidad: el saldo de la OC más lo que ya
+    consume el propio expediente (en una centralizada, lo del efector)."""
+    if not exp.get("oc") or exp.get("estado") == "ANULADO":
+        return {}
+    oc = db.leer_fila(con, "oc", {"numero": exp["oc"]})
+    if oc is None:
+        return {}
+    efector = exp.get("efector") if exp.get("tipo") == "CENTRALIZADA" else None
+    propias = cantidades_del_expediente(exp)
+    return {f["pos"]: _cantidad(f["saldo"]) + propias.get(f["pos"], Decimal(0))
+            for f in _consumo(con, oc, efector) if _cantidad(f["cantidad_oc"]) > 0}
+
+
+def _controlar_excedente(con, actual, contenido):
+    """No deja que el expediente consuma de un renglón más de lo que queda. Solo controla los renglones cuya cantidad sube:
+    corregir hacia abajo siempre se puede (aunque el renglón ya esté excedido por datos viejos)."""
+    antes = cantidades_del_expediente(actual)
+    despues = cantidades_del_expediente({"datos": contenido})
+    subas = {pos: c for pos, c in despues.items() if c > antes.get(pos, Decimal(0))}
+    if not subas:
+        return
+    disponible = disponible_por_renglon(con, actual)
+    descripciones = {f["pos"]: f["descripcion"] or "" for f in con.execute(
+        "SELECT pos, descripcion FROM renglon WHERE oc = ?", (actual["oc"],))} if actual.get("oc") else {}
+    excesos = []
+    for pos, cantidad in sorted(subas.items()):
+        if actual.get("oc") and pos not in descripciones:
+            excesos.append("la OC %s no tiene el renglón %d" % (actual["oc"], pos))
+        elif pos in disponible and cantidad > disponible[pos]:
+            excesos.append("en el renglón %d (%s) el expediente sumaría %s y quedan %s" % (
+                pos, descripciones[pos][:40], _cantidad_texto(cantidad), _cantidad_texto(max(disponible[pos], Decimal(0)))))
+    if excesos:
+        raise ErrorNegocio("No se puede guardar: %s. Revisá las cantidades del remito." % "; ".join(excesos))
 
 
 def oc_cerrada(con, oc, efector=None):
@@ -1747,6 +1830,7 @@ def contexto_textos(con, id_expediente):
         "leyenda_cv": (oc["leyenda_cv"] or "").strip() if oc else "",
         "doc_requerida_central": _lista_json(oc["doc_requerida_central"]) if oc else [],
         "fecha_factura": factura.get("fecha") or "",
+        "fecha_ingreso_sii": (datos.get("sii") or {}).get("fecha_ingreso") or "",
         "eventual": _eventual_para_textos(con, exp, oc, remitos) if exp["tipo"] == "EVENTUAL" else {},
     }
 
@@ -2470,7 +2554,8 @@ def revisar_comprobantes(con, id_expediente, factura=None, sii=None, cuit_emisor
     if isinstance(sii, dict) and sii:
         datos["sii"] = sii
     # Un SII sin ningún dato es como no tenerlo: no se controla (evita «La OC del SII (None)…»).
-    sii_cargado = any(v not in (None, "", []) for k, v in (datos.get("sii") or {}).items() if k != "faltantes")
+    sii_cargado = any(v not in (None, "", []) for k, v in (datos.get("sii") or {}).items()
+                      if k not in ("faltantes", "fecha_ingreso"))
     if not sii_cargado:
         datos["sii"] = {}
     ctx["expediente"] = dict(ctx["expediente"], datos=datos)
@@ -3580,11 +3665,8 @@ def _con_nombres(con, fila):
     return fila
 
 
-def crear_comunicacion(con, datos):
-    """Alta de una comunicación (de un expediente o general de un proveedor). Si queda pendiente de respuesta, a los
-    `plazo_dias` aparece en Inicio hasta que se resuelve o se anula."""
-    if not isinstance(datos, dict):
-        raise ErrorValidacion("Faltan los datos de la comunicación.")
+def _campos_comunicacion(datos):
+    """Valida los campos que se cargan o se editan de una comunicación."""
     fecha = _fecha(datos.get("fecha"), "de la comunicación", permitir_vacio=False)
     via = datos.get("via")
     if via not in VIAS_COMUNICACION:
@@ -3595,10 +3677,20 @@ def crear_comunicacion(con, datos):
     asunto = _texto(datos.get("asunto"), "asunto")
     if not asunto:
         raise ErrorValidacion("Escribí el asunto de la comunicación.")
-    requiere = bool(datos.get("requiere_respuesta"))
     plazo = _entero(datos.get("plazo_dias") if datos.get("plazo_dias") not in (None, "") else 3, "plazo", minimo=0)
     if plazo > MAX_PLAZO_DIAS:
         raise ErrorValidacion("El plazo para el recordatorio es de hasta %d días." % MAX_PLAZO_DIAS)
+    return {"fecha": fecha, "via": via, "sentido": sentido, "con_quien": _texto(datos.get("con_quien"), "con quién"),
+            "asunto": asunto, "detalle": _texto(datos.get("detalle"), "detalle"),
+            "requiere_respuesta": 1 if datos.get("requiere_respuesta") else 0, "plazo_dias": plazo}
+
+
+def crear_comunicacion(con, datos):
+    """Alta de una comunicación (de un expediente o general de un proveedor). Si queda pendiente de respuesta, a los
+    `plazo_dias` aparece en Inicio hasta que se resuelve o se anula."""
+    if not isinstance(datos, dict):
+        raise ErrorValidacion("Faltan los datos de la comunicación.")
+    campos = _campos_comunicacion(datos)
     expediente_id = datos.get("expediente_id")
     sap = util.sap_sin_ceros(_texto(datos.get("sap"), "proveedor")) or None
     with db.transaccion(con):
@@ -3610,14 +3702,134 @@ def crear_comunicacion(con, datos):
             expediente_id = None
         if sap and db.leer_fila(con, "proveedor", {"sap": sap}) is None:
             raise ErrorValidacion("No existe el proveedor SAP %s." % sap)
-        nuevo = db.insertar(con, "comunicacion", {
-            "expediente_id": expediente_id, "sap": sap, "fecha": fecha, "via": via, "sentido": sentido,
-            "con_quien": _texto(datos.get("con_quien"), "con quién"), "asunto": asunto,
-            "detalle": _texto(datos.get("detalle"), "detalle"), "requiere_respuesta": 1 if requiere else 0,
-            "plazo_dias": plazo, "estado": "PENDIENTE" if requiere else "REGISTRADA",
-            "usuario": getpass.getuser(), "creado": db.ahora_utc(),
-        })
+        nuevo = db.insertar(con, "comunicacion", dict(
+            campos, expediente_id=expediente_id, sap=sap, estado="PENDIENTE" if campos["requiere_respuesta"] else "REGISTRADA",
+            usuario=getpass.getuser(), creado=db.ahora_utc()))
     return _con_nombres(con, _leer_comunicacion(con, nuevo))
+
+
+def editar_comunicacion(con, id_comunicacion, version, cambios):
+    """Corrige fecha, vía, sentido, con quién, asunto, detalle, si espera respuesta y el plazo. Una registrada o pendiente
+    pasa a pendiente o registrada según «espera respuesta»; una resuelta sigue resuelta; una anulada no se edita."""
+    version = _version(version)
+    if not isinstance(cambios, dict) or not cambios:
+        raise ErrorValidacion("No hay cambios para guardar.")
+    with db.transaccion(con):
+        actual = _leer_comunicacion(con, id_comunicacion)
+        if actual["estado"] == "ANULADA":
+            raise ErrorNegocio("Una comunicación anulada no se edita.")
+        base = {c: actual[c] for c in ("fecha", "via", "sentido", "con_quien", "asunto", "detalle", "requiere_respuesta",
+                                       "plazo_dias")}
+        base.update({c: v for c, v in cambios.items() if c in base})
+        nuevos = _campos_comunicacion(base)
+        if actual["estado"] in ("REGISTRADA", "PENDIENTE"):
+            nuevos["estado"] = "PENDIENTE" if nuevos["requiere_respuesta"] else "REGISTRADA"
+        nuevos = {c: v for c, v in nuevos.items() if actual.get(c) != v}
+        if nuevos:
+            db.actualizar_con_version(con, "comunicacion", {"id": actual["id"]}, version, nuevos)
+        elif actual["version"] != version:
+            raise db.ConflictoVersion()
+    return _con_nombres(con, _leer_comunicacion(con, id_comunicacion))
+
+
+SENTIDOS_ACTUALIZACION = ("ENVIADA", "RECIBIDA", "NOTA")
+
+
+def _leer_actualizacion(con, id_actualizacion):
+    fila = db.leer_fila(con, "comunicacion_actualizacion", {"id": _entero(id_actualizacion, "actualización")})
+    if fila is None:
+        raise NoEncontrado("No existe la actualización %s." % id_actualizacion)
+    return fila
+
+
+def _campos_actualizacion(datos):
+    fecha = _fecha(datos.get("fecha"), "de la actualización", permitir_vacio=False)
+    sentido = datos.get("sentido")
+    if sentido not in SENTIDOS_ACTUALIZACION:
+        raise ErrorValidacion("Indicá si la actualización es enviada, recibida o una nota interna.")
+    via = datos.get("via") or ""
+    if sentido == "NOTA":
+        via = ""
+    elif via not in VIAS_COMUNICACION:
+        raise ErrorValidacion("Elegí la vía: %s." % ", ".join(VIAS_COMUNICACION))
+    texto = _texto(datos.get("texto"), "texto")
+    if not texto:
+        raise ErrorValidacion("Escribí la actualización.")
+    return {"fecha": fecha, "sentido": sentido, "via": via, "con_quien": _texto(datos.get("con_quien"), "con quién"),
+            "texto": texto}
+
+
+def agregar_actualizacion(con, id_comunicacion, version, datos):
+    """Suma una actualización al hilo de la comunicación. Con `estado` RESUELTA la resuelve (la resolución es el texto) y
+    con PENDIENTE la deja (o la vuelve a dejar) esperando respuesta; el recordatorio cuenta desde la última actualización."""
+    version = _version(version)
+    if not isinstance(datos, dict):
+        raise ErrorValidacion("Faltan los datos de la actualización.")
+    campos = _campos_actualizacion(datos)
+    estado = datos.get("estado") or ""
+    if estado not in ("", "PENDIENTE", "RESUELTA"):
+        raise ErrorValidacion("La actualización puede dejar la comunicación pendiente o resuelta.")
+    with db.transaccion(con):
+        actual = _leer_comunicacion(con, id_comunicacion)
+        if actual["estado"] == "ANULADA":
+            raise ErrorNegocio("La comunicación está anulada: no se le agregan actualizaciones.")
+        if estado == "RESUELTA" and actual["estado"] != "RESUELTA":
+            cambios = {"estado": "RESUELTA", "resolucion": campos["texto"], "fecha_resuelta": campos["fecha"]}
+        elif estado == "PENDIENTE" and actual["estado"] != "PENDIENTE":
+            cambios = {"estado": "PENDIENTE", "requiere_respuesta": 1, "fecha_resuelta": None}
+        else:
+            cambios = {}
+        if cambios:
+            db.actualizar_con_version(con, "comunicacion", {"id": actual["id"]}, version, cambios)
+        elif actual["version"] != version:
+            raise db.ConflictoVersion()
+        db.insertar(con, "comunicacion_actualizacion", dict(campos, comunicacion_id=actual["id"], usuario=getpass.getuser(),
+                                                           creado=db.ahora_utc()))
+    return _con_nombres(con, _leer_comunicacion(con, id_comunicacion))
+
+
+def editar_actualizacion(con, id_actualizacion, version, cambios):
+    version = _version(version)
+    if not isinstance(cambios, dict) or not cambios:
+        raise ErrorValidacion("No hay cambios para guardar.")
+    with db.transaccion(con):
+        actual = _leer_actualizacion(con, id_actualizacion)
+        if actual["anulada"]:
+            raise ErrorNegocio("Una actualización anulada no se edita.")
+        base = {c: actual[c] for c in ("fecha", "sentido", "via", "con_quien", "texto")}
+        base.update({c: v for c, v in cambios.items() if c in base})
+        nuevos = {c: v for c, v in _campos_actualizacion(base).items() if actual.get(c) != v}
+        if nuevos:
+            db.actualizar_con_version(con, "comunicacion_actualizacion", {"id": actual["id"]}, version, nuevos)
+        elif actual["version"] != version:
+            raise db.ConflictoVersion()
+    return _leer_actualizacion(con, id_actualizacion)
+
+
+def anular_actualizacion(con, id_actualizacion, version, motivo):
+    """No se borra: queda anulada (tachada en el hilo) con su motivo."""
+    version = _version(version)
+    motivo = _texto(motivo, "motivo")
+    if not motivo:
+        raise ErrorValidacion("Escribí el motivo de la anulación.")
+    with db.transaccion(con):
+        actual = _leer_actualizacion(con, id_actualizacion)
+        if actual["anulada"]:
+            raise ErrorNegocio("La actualización ya está anulada.")
+        db.actualizar_con_version(con, "comunicacion_actualizacion", {"id": actual["id"]}, version,
+                                  {"anulada": 1, "motivo_anulacion": motivo}, accion="ANULACION")
+    return _leer_actualizacion(con, id_actualizacion)
+
+
+def _actualizaciones_de(con, ids):
+    """Actualizaciones de cada comunicación, en orden (fecha y alta)."""
+    hilos = {i: [] for i in ids}
+    for i in range(0, len(ids), 500):
+        tanda = ids[i:i + 500]
+        for fila in con.execute("SELECT * FROM comunicacion_actualizacion WHERE comunicacion_id IN (%s) ORDER BY fecha, id"
+                                % ",".join("?" * len(tanda)), tanda):
+            hilos[fila["comunicacion_id"]].append(dict(fila))
+    return hilos
 
 
 def resolver_comunicacion(con, id_comunicacion, version, resolucion=""):
@@ -3667,14 +3879,16 @@ def listar_comunicaciones(con, expediente_id=None, sap=None, estado=None, efecto
         valores.append(efector)
     if condiciones:
         sql += " WHERE " + " AND ".join(condiciones)
-    filas = []
-    for fila in con.execute(sql + " ORDER BY c.fecha DESC, c.id DESC", valores):
-        fila = dict(fila)
+    filas = [dict(fila) for fila in con.execute(sql, valores)]
+    hilos = _actualizaciones_de(con, [f["id"] for f in filas])
+    for fila in filas:
         fila["razon_social"] = fila["razon_social"] or ""
-        dias = (hoy - util.fecha_desde_texto(fila["fecha"])).days
+        fila["actualizaciones"] = hilos[fila["id"]]
+        fila["ultima_actividad"] = max([fila["fecha"]] + [a["fecha"] for a in fila["actualizaciones"] if not a["anulada"]])
+        dias = (hoy - util.fecha_desde_texto(fila["ultima_actividad"])).days
         fila["dias"] = dias
         fila["vencida"] = fila["estado"] == "PENDIENTE" and dias >= fila["plazo_dias"]
-        filas.append(fila)
+    filas.sort(key=lambda f: (f["ultima_actividad"], f["id"]), reverse=True)
     return filas
 
 
@@ -3691,6 +3905,86 @@ def _alertas_comunicaciones(con, hoy):
             oc=c["expediente_oc"], expediente_id=c["expediente_id"], fecha=c["fecha"]))
         alertas[-1]["comunicacion_id"] = c["id"]
     return alertas
+
+
+# --- Anotaciones del expediente (pendientes y recordatorios internos) -------------------------
+
+MAX_ANOTACION = 2000
+
+
+def _leer_anotacion(con, id_anotacion):
+    fila = db.leer_fila(con, "anotacion", {"id": _entero(id_anotacion, "anotación")})
+    if fila is None:
+        raise NoEncontrado("No existe la anotación %s." % id_anotacion)
+    return fila
+
+
+def _texto_anotacion(valor):
+    texto = _texto(valor, "anotación")
+    if not texto:
+        raise ErrorValidacion("Escribí la anotación.")
+    if len(texto) > MAX_ANOTACION:
+        raise ErrorValidacion("La anotación es muy larga (hasta %d caracteres)." % MAX_ANOTACION)
+    return texto
+
+
+def listar_anotaciones(con, expediente_id):
+    """Anotaciones del expediente: abiertas primero (las importantes arriba), después resueltas y anuladas."""
+    _leer_expediente(con, expediente_id)
+    orden = {"ABIERTA": 0, "RESUELTA": 1, "ANULADA": 2}
+    filas = [dict(f) for f in con.execute("SELECT * FROM anotacion WHERE expediente_id = ?", (int(expediente_id),))]
+    filas.sort(key=lambda a: (orden[a["estado"]], -a["importante"], a["creado"]), reverse=False)
+    return filas
+
+
+def crear_anotacion(con, expediente_id, datos):
+    if not isinstance(datos, dict):
+        raise ErrorValidacion("Faltan los datos de la anotación.")
+    texto = _texto_anotacion(datos.get("texto"))
+    with db.transaccion(con):
+        expediente = _leer_expediente(con, expediente_id)
+        nuevo = db.insertar(con, "anotacion", {
+            "expediente_id": expediente["id"], "texto": texto, "importante": 1 if datos.get("importante") else 0,
+            "estado": "ABIERTA", "usuario": getpass.getuser(), "creado": db.ahora_utc()})
+    return _leer_anotacion(con, nuevo)
+
+
+def editar_anotacion(con, id_anotacion, version, cambios):
+    """Cambia el texto, si es importante, o la marca resuelta (`resuelta`: true) o la reabre (false)."""
+    version = _version(version)
+    if not isinstance(cambios, dict) or not cambios:
+        raise ErrorValidacion("No hay cambios para guardar.")
+    with db.transaccion(con):
+        actual = _leer_anotacion(con, id_anotacion)
+        if actual["estado"] == "ANULADA":
+            raise ErrorNegocio("Una anotación anulada no se edita.")
+        nuevos = {}
+        if "texto" in cambios:
+            nuevos["texto"] = _texto_anotacion(cambios["texto"])
+        if "importante" in cambios:
+            nuevos["importante"] = 1 if cambios["importante"] else 0
+        if "resuelta" in cambios:
+            if cambios["resuelta"]:
+                nuevos.update(estado="RESUELTA", fecha_resuelta=actual["fecha_resuelta"] or db.ahora_utc()[:10])
+            else:
+                nuevos.update(estado="ABIERTA", fecha_resuelta=None)
+        nuevos = {c: v for c, v in nuevos.items() if actual.get(c) != v}
+        if nuevos:
+            db.actualizar_con_version(con, "anotacion", {"id": actual["id"]}, version, nuevos)
+        elif actual["version"] != version:
+            raise db.ConflictoVersion()
+    return _leer_anotacion(con, id_anotacion)
+
+
+def anular_anotacion(con, id_anotacion, version):
+    """No se borra: queda ANULADA (tachada) y deja de contar."""
+    version = _version(version)
+    with db.transaccion(con):
+        actual = _leer_anotacion(con, id_anotacion)
+        if actual["estado"] == "ANULADA":
+            raise ErrorNegocio("La anotación ya está anulada.")
+        db.actualizar_con_version(con, "anotacion", {"id": actual["id"]}, version, {"estado": "ANULADA"}, accion="ANULACION")
+    return _leer_anotacion(con, id_anotacion)
 
 
 def _leer_contacto(con, id_contacto):

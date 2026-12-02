@@ -1963,7 +1963,8 @@ function tablaExpedientesLista(expedientes) {
       el("td", { clase: "izq" }, el("span", { clase: "celda-proveedor" },
         el("span", { clase: "iniciales", "aria-hidden": "true", texto: iniciales(x.razon_social) }),
         el("button", { type: "button", clase: "enlace", texto: x.razon_social || "Sin proveedor", "aria-label": "Abrir el expediente " + x.id,
-          onclick: (e) => { e.stopPropagation(); abrir(); } }))),
+          onclick: (e) => { e.stopPropagation(); abrir(); } }),
+        x.anotaciones_importantes ? signoAtencion(x.anotaciones_importantes) : null)),
       el("td", { clase: "numero", texto: String(x.id) }),
       el("td", { clase: "mono", texto: x.oc || "—" }),
       el("td", { texto: x.periodo || "—" }),
@@ -2108,7 +2109,11 @@ function pintarEncabezadoAsistente() {
   document.getElementById("asistente-avatar").textContent = iniciales(exp.razon_social);
   titulo.replaceChildren(document.createTextNode(exp.razon_social || "Sin proveedor"), " ",
     exp.instancia && !central ? pastillaInstancia(exp.instancia)
-      : el("span", { clase: "pastilla pastilla-" + (TONO_ESTADO[exp.estado] || "neutra"), texto: ESTADOS_CENTRALIZADA_TEXTO[exp.estado] || exp.estado }));
+      : el("span", { clase: "pastilla pastilla-" + (TONO_ESTADO[exp.estado] || "neutra"), texto: ESTADOS_CENTRALIZADA_TEXTO[exp.estado] || exp.estado }),
+    exp.anotaciones_importantes ? " " : null,
+    exp.anotaciones_importantes ? el("button", { type: "button", clase: "atencion-chip", onclick: () => mostrarSolapa("anotaciones"),
+      title: "Ver las anotaciones importantes" }, signoAtencion(exp.anotaciones_importantes),
+    exp.anotaciones_importantes === 1 ? "1 anotación importante" : exp.anotaciones_importantes + " anotaciones importantes") : null);
   document.getElementById("asistente-anular").hidden = exp.estado === "ANULADO";
   resumen.textContent = [
     (central ? "Validación " : "Expediente ") + exp.id,
@@ -2157,13 +2162,16 @@ function pintarEncabezadoAsistente() {
     tarjetaResumen("Expediente (EX)", gde.expediente ? gde.expediente.replace(/-\s*-?INSSJP.*$/, "") : "",
       gde.expediente ? "Caratulado" : "Sin caratular", true),
     tarjetaResumen("Instancia", pastillaInstancia(instancia), instancia.detalle || ""));
-  // Solapas: Trámite · Comunicaciones · Historial
-  const solapas = [["tramite", "Trámite"], ["comunicaciones", "Comunicaciones"], ["historial", "Historial"]];
+  // Solapas: Trámite · Comunicaciones · Anotaciones · Historial
+  const solapas = [["tramite", "Trámite"], ["comunicaciones", "Comunicaciones"], ["anotaciones", "Anotaciones"], ["historial", "Historial"]];
   vaciar(document.getElementById("asistente-solapas"), ...solapas.map(([clave, texto]) => el("button", {
     type: "button", role: "tab", "aria-selected": (expEstado.solapa || "tramite") === clave ? "true" : "false",
     onclick: () => mostrarSolapa(clave) }, texto,
   clave === "comunicaciones" && exp.comunicaciones_pendientes
-    ? el("span", { clase: "pastilla pastilla-aviso solapa-cuenta", texto: exp.comunicaciones_pendientes + " sin responder" }) : null)));
+    ? el("span", { clase: "pastilla pastilla-aviso solapa-cuenta", texto: exp.comunicaciones_pendientes + " sin responder" }) : null,
+  clave === "anotaciones" && exp.anotaciones_importantes ? signoAtencion(exp.anotaciones_importantes, "solapa-cuenta") : null,
+  clave === "anotaciones" && !exp.anotaciones_importantes && exp.anotaciones_abiertas
+    ? el("span", { clase: "pastilla pastilla-neutra solapa-cuenta", texto: String(exp.anotaciones_abiertas) }) : null)));
   // Detalles (columna derecha)
   const oc = ficha && ficha.oc ? ficha.oc : {};
   const tramite = datos.tramite || {};
@@ -2204,6 +2212,7 @@ function mostrarSolapa(clave, sinPintar) {
   document.querySelector('nav[aria-label="Etapas del expediente"]').hidden = clave !== "tramite";
   document.getElementById("asistente-comunicaciones").hidden = clave !== "comunicaciones";
   document.getElementById("asistente-historial").hidden = clave !== "historial";
+  document.getElementById("asistente-anotaciones").hidden = clave !== "anotaciones";
   for (const boton of document.querySelectorAll("#asistente-solapas button")) {
     boton.setAttribute("aria-selected", boton.textContent.toLowerCase().startsWith(clave === "tramite" ? "trámite" : clave) ? "true" : "false");
   }
@@ -2213,6 +2222,8 @@ function mostrarSolapa(clave, sinPintar) {
     panelComunicaciones(document.getElementById("asistente-comunicaciones"),
       { expediente_id: exp.id, sap: exp.sap, titulo: "Comunicaciones del expediente " + exp.id,
         alCambiar: async () => { const nuevo = await api("GET", "/api/expedientes/" + exp.id); if (nuevo) { expEstado.exp = nuevo; pintarEncabezadoAsistente(); } } });
+  } else if (clave === "anotaciones") {
+    panelAnotaciones(document.getElementById("asistente-anotaciones"));
   } else if (clave === "historial") {
     const historial = (exp.datos.historial || []).slice().reverse();
     vaciar(document.getElementById("asistente-historial"), el("div", { clase: "panel" }, el("h3", { texto: "Historial" }),
@@ -2597,23 +2608,90 @@ function tablaRemitosCargados(remitos) {
 }
 
 /** Tabla de los renglones de la OC con la cantidad de un remito: con entradas (editable) o en texto. */
-function tablaCantidadesRemito(items, editable, etiquetaRemito) {
+function tablaCantidadesRemito(items, editable, etiquetaRemito, excluir) {
   const renglones = expEstado.ficha ? expEstado.ficha.renglones : [];
   if (!renglones.length) return el("p", { clase: "texto-suave", texto: "La OC no tiene renglones cargados." });
   const porPos = new Map((items || []).map((it) => [Number(it.pos), it]));
-  return el("div", { clase: "tabla-desplazable" }, el("table", { clase: "tabla-cantidades" },
-    el("thead", {}, el("tr", {}, ...["Pos.", "Renglón de la OC", "Cantidad"]
+  // Al cargar: cuánto queda de cada renglón para este remito (saldo de la OC menos lo de los otros remitos del expediente).
+  const disponible = (expEstado.exp && expEstado.exp.disponible_por_renglon) || {};
+  const otros = consumoDeRemitos(excluir ?? -1);
+  const queda = (pos) => (String(pos) in disponible ? Number(disponible[String(pos)]) - (otros.get(Number(pos)) || 0) : null);
+  const columnas = ["Pos.", "Renglón de la OC", ...(editable ? ["Queda"] : []), "Cantidad"];
+  const tabla = el("div", { clase: "tabla-desplazable" }, el("table", { clase: "tabla-cantidades", "data-excluir": String(excluir ?? -1) },
+    el("thead", {}, el("tr", {}, ...columnas
       .map((t) => el("th", { scope: "col", clase: t === "Renglón de la OC" ? "izq" : null, texto: t })))),
     el("tbody", {}, ...renglones.map((r) => {
       const actual = (porPos.get(Number(r.pos)) || {}).cantidad ?? "";
+      const resto = queda(r.pos);
       return el("tr", {},
         el("td", { clase: "numero", texto: r.pos }),
         el("td", { clase: "izq" }, (r.codigo ? r.codigo + " · " : "") + r.descripcion, r.otro_centro || r.central ? " " : null, marcaOtroCentro(r)),
+        editable ? el("td", { clase: "numero texto-suave", texto: resto === null ? "—" : formatoCantidad(Math.max(resto, 0)) }) : null,
         el("td", {}, editable
           ? entrada(String(actual), { "data-pos": String(r.pos), inputmode: "decimal", clase: "entrada-corta",
-            "aria-label": "Cantidad del renglón " + r.pos + " en " + etiquetaRemito })
+            "aria-label": "Cantidad del renglón " + r.pos + " en " + etiquetaRemito, oninput: (e) => revisarExcesos(e.target) })
           : el("span", { clase: "numero", texto: actual === "" ? "—" : String(actual) })));
     }))));
+  if (!editable) return tabla;
+  return el("div", {}, tabla, el("p", { clase: "aviso-exceso", role: "alert", hidden: true }));
+}
+
+function formatoCantidad(n) {
+  return String(Math.round(n * 1000) / 1000).replace(".", ",");
+}
+
+/** Cantidad por renglón de los remitos guardados del expediente (sin el de índice `excluir` ni los de comodato). */
+function consumoDeRemitos(excluir) {
+  const suma = new Map();
+  ((expEstado.exp && expEstado.exp.datos.remitos) || []).forEach((r, i) => {
+    if (i === excluir || r.es_equipo_comodato) return;
+    for (const it of r.items || []) suma.set(Number(it.pos), (suma.get(Number(it.pos)) || 0) + (Number(it.cantidad) || 0));
+  });
+  return suma;
+}
+
+/** Revisa que las cantidades que se están cargando no se pasen de lo que queda de cada renglón. Marca las entradas,
+ * muestra el aviso debajo de la tabla y devuelve los renglones excedidos ([{pos, suma, queda}]). */
+function revisarExcesos(desde) {
+  const nuevos = desde.closest("#remitos-nuevos") || (desde.id === "remitos-nuevos" ? desde : null);
+  const contenedores = nuevos
+    ? [...nuevos.querySelectorAll(":scope > fieldset")].filter((f) => !f.querySelector('[data-campo="es_equipo_comodato"]').checked)
+    : [desde.closest(".cantidades-remito") || desde];
+  const tabla = contenedores.length ? contenedores[0].querySelector("table[data-excluir]") : null;
+  const excluir = nuevos || !tabla ? -1 : Number(tabla.dataset.excluir);
+  const disponible = (expEstado.exp && expEstado.exp.disponible_por_renglon) || {};
+  const guardado = consumoDeRemitos(excluir);
+  const suma = new Map(guardado);
+  const entradas = contenedores.flatMap((c) => [...c.querySelectorAll("[data-pos]")]);
+  for (const control of entradas) {
+    const texto = control.value.trim();
+    if (RE_CANTIDAD.test(texto)) suma.set(Number(control.dataset.pos), (suma.get(Number(control.dataset.pos)) || 0) + Number(texto.replace(",", ".")));
+  }
+  const excesos = [];
+  for (const [pos, total] of suma) {
+    if (!(String(pos) in disponible)) continue;
+    const queda = Number(disponible[String(pos)]);
+    const previo = guardado.get(pos) || 0;
+    if (total > queda + 1e-9) excesos.push({ pos, suma: total - previo, queda: queda - previo });
+  }
+  const excedidos = new Set(excesos.map((x) => x.pos));
+  for (const control of entradas) {
+    if (excedidos.has(Number(control.dataset.pos)) && control.value.trim()) control.setAttribute("aria-invalid", "true");
+    else control.removeAttribute("aria-invalid");
+  }
+  const mensaje = excesos.length ? textoExcesos(excesos) : "";
+  for (const c of contenedores) {
+    const aviso = c.querySelector(".aviso-exceso");
+    if (!aviso) continue;
+    aviso.textContent = mensaje;
+    aviso.hidden = !mensaje;
+  }
+  return excesos;
+}
+
+function textoExcesos(excesos) {
+  return "⚠ Te pasás de la cantidad de la OC: " + excesos.map((x) => "en el renglón " + x.pos + " cargás " + formatoCantidad(x.suma)
+    + " y quedan " + formatoCantidad(Math.max(x.queda, 0))).join("; ") + ". Corregí la cantidad para poder guardar.";
 }
 
 let contadorRemitoNuevo = 0;
@@ -2625,7 +2703,7 @@ function tarjetaRemitoNuevo() {
   const comodato = el("input", { type: "checkbox", id: id("comodato"), "data-campo": "es_equipo_comodato" });
   const cantidades = el("div", { clase: "cantidades-remito" },
     el("p", { clase: "etiqueta-cantidades", texto: "Cantidades entregadas" }), tablaCantidadesRemito([], true, "el remito nuevo"));
-  comodato.addEventListener("change", () => { cantidades.hidden = comodato.checked; });
+  comodato.addEventListener("change", () => { cantidades.hidden = comodato.checked; revisarExcesos(comodato); });
   return el("fieldset", { clase: "panel remito-nuevo" },
     el("legend", { clase: "orden-remito" }),
     el("div", { clase: "grilla-remito" },
@@ -2690,6 +2768,8 @@ async function pegarRemitos(evento) {
     remitos.push(remito);
   }
   if (!remitos.length) { mostrarAviso("Cargá al menos un remito (número y fecha).", "error"); return; }
+  const excesos = revisarExcesos(document.getElementById("remitos-nuevos"));
+  if (excesos.length) { mostrarAviso(textoExcesos(excesos), "error"); return; }
   const sinCantidades = remitos.filter((r) => !r.es_equipo_comodato && !r.items.length).map((r) => r.numero);
   const exp = expEstado.exp;
   estado.recargar = () => abrirExpediente(exp.id, 2);
@@ -2771,7 +2851,7 @@ function abrirDialogoRemitos(indice) {
       const comodato = el("input", { type: "checkbox", id: "rm-comodato", checked: Boolean(r.es_equipo_comodato) });
       const aclara = el("input", { type: "checkbox", id: "rm-aclara", checked: Boolean(r.aclara_periodo) });
       const cantidades = el("div", { clase: "cantidades-remito", hidden: Boolean(r.es_equipo_comodato) },
-        tablaCantidadesRemito(r.items, true, "el remito " + r.numero));
+        tablaCantidadesRemito(r.items, true, "el remito " + r.numero, i));
       comodato.addEventListener("change", () => { cantidades.hidden = comodato.checked; });
       contenido = el("div", {},
         el("div", { clase: "grilla-dialogo" },
@@ -2788,6 +2868,8 @@ function abrirDialogoRemitos(indice) {
           if (remitos().some((x, k) => k !== i && x.numero === numero)) { avisoEnDialogo(dialogo, "El remito " + numero + " ya está cargado."); return; }
           const items = comodato.checked ? [] : cantidadesDe(cantidades);
           if (items === null) { avisoEnDialogo(dialogo, "Hay una cantidad que no es un número."); return; }
+          const excesos = comodato.checked ? [] : revisarExcesos(cantidades);
+          if (excesos.length) { avisoEnDialogo(dialogo, textoExcesos(excesos)); return; }
           const anteriores = new Map((r.items || []).map((it) => [Number(it.pos), it.codigo || ""]));
           const editado = Object.assign({}, r, {
             numero, fecha: document.getElementById("rm-fecha").value || null, fecha_firma: document.getElementById("rm-firma").value || null,
@@ -3000,13 +3082,18 @@ async function pintarPaso3() {
         el("div", { id: "comprobantes-resumen", "aria-live": "polite" })),
       el("div", { id: "comprobantes-notas" }),
       el("div", { clase: "tabla-desplazable" }, tablaDatos),
+      campoFormulario("sii-fecha-ingreso", "Fecha de ingreso al SII (*)",
+        entrada((expEstado.exp.datos.sii || {}).fecha_ingreso || "", { type: "date" }),
+        "Se escribe a mano (no sale del PDF). Es la fecha de contabilización al ingresar la factura en SAP (paso 8)."),
       el("div", { clase: "acciones" },
         el("button", { type: "submit", texto: "Guardar factura y SII" }),
         el("button", { type: "button", clase: "secundario", texto: "Volver a controlar", onclick: () => revisarComprobantes() }),
+        factura.numero || expEstado.exp.factura ? el("button", { type: "button", clase: "secundario boton-peligro", texto: "Quitar factura…",
+          onclick: () => abrirDialogoQuitarFactura() }) : null,
         botonSiguiente())));
   actualizarComparacion();
   const siiGuardado = expEstado.exp.datos.sii || {};
-  if (factura.numero || Object.entries(siiGuardado).some(([k, v]) => k !== "faltantes" && v)) revisarComprobantes(true);
+  if (factura.numero || Object.entries(siiGuardado).some(([k, v]) => k !== "faltantes" && k !== "fecha_ingreso" && v)) revisarComprobantes(true);
   else vaciar(document.getElementById("comprobantes-resumen"),
     el("span", { clase: "texto-suave", texto: "Subí los PDF o completá la factura para controlarla." }));
   cargarPdfsDeCarpeta(archivoFactura, archivoSii, desdeCarpeta);
@@ -3085,14 +3172,29 @@ async function cargarPdfsDeCarpeta(archivoFactura, archivoSii, bloque) {
   vaciar(archivoFactura.carpeta, ...opciones(buscar(/fc|factura/i)));
   vaciar(archivoSii.carpeta, ...opciones(buscar(/sii/i)));
   bloque.hidden = false;
+  // Elegir otro PDF de la lista lo lee y controla enseguida (sin tocar «Leer y controlar»).
+  archivoFactura.carpeta.onchange = () => { if (archivoFactura.carpeta.value) leerComprobantesPdf(archivoFactura, archivoSii, { factura: true, sii: false }); };
+  archivoSii.carpeta.onchange = () => { if (archivoSii.carpeta.value) leerComprobantesPdf(archivoFactura, archivoSii, { factura: false, sii: true }); };
+  // Al abrir el paso: lo que todavía no está guardado y tiene un PDF reconocido en la carpeta se lee y controla solo.
+  const datos = expEstado.exp.datos;
+  const siiGuardado = Object.entries(datos.sii || {}).some(([k, v]) => k !== "faltantes" && k !== "fecha_ingreso" && v);
+  const leer = { factura: Boolean(archivoFactura.carpeta.value && !(datos.factura || {}).numero),
+    sii: Boolean(archivoSii.carpeta.value && !siiGuardado) };
+  if (leer.factura || leer.sii) {
+    const nombres = [leer.factura ? archivoFactura.carpeta.value : null, leer.sii ? archivoSii.carpeta.value : null].filter(Boolean);
+    await leerComprobantesPdf(archivoFactura, archivoSii, leer,
+      "Se leyeron solos los PDF de la carpeta (" + nombres.join(" y ") + "). Revisá los datos y guardá.");
+  }
 }
 
-async function leerComprobantesPdf(archivoFactura, archivoSii) {
+/** Lee el PDF de la factura y/o el del SII (subidos o de la carpeta) y controla. `cuales` limita a uno de los dos;
+ * `nota` se muestra arriba de la tabla (p. ej. cuando se leyeron solos al abrir el paso). */
+async function leerComprobantesPdf(archivoFactura, archivoSii, cuales, nota) {
   limpiarAvisos();
-  const pdfFactura = pdfElegido(archivoFactura);
-  const pdfSii = pdfElegido(archivoSii);
+  const pdfFactura = !cuales || cuales.factura ? pdfElegido(archivoFactura) : null;
+  const pdfSii = !cuales || cuales.sii ? pdfElegido(archivoSii) : null;
   if (!pdfFactura && !pdfSii) { mostrarAviso("Elegí el PDF de la factura, el del SII o los dos.", "error"); return; }
-  const notas = [];
+  const notas = nota ? [nota] : [];
   if (pdfFactura) {
     const respuesta = await api("POST", "/api/comprobantes/factura-pdf", pdfFactura);
     if (!respuesta) return;
@@ -3190,14 +3292,53 @@ async function analizarSii() {
   await revisarComprobantes(false, notas);
 }
 
+/** Confirmación para quitar la factura cargada por error (y, si se marca, los datos del SII). */
+function abrirDialogoQuitarFactura() {
+  const anterior = document.getElementById("dialogo-quitar-factura");
+  if (anterior) anterior.remove();
+  const exp = expEstado.exp;
+  const factura = exp.datos.factura || {};
+  const conSii = el("input", { type: "checkbox", id: "quitar-con-sii" });
+  const descripcion = "la factura " + (factura.numero || exp.factura || "")
+    + (Number.isInteger(factura.centavos) ? " por $ " + formatoPesos(factura.centavos) : "");
+  const dialogo = el("dialog", { id: "dialogo-quitar-factura", clase: "dialogo dialogo-mediano", "aria-labelledby": "quitar-factura-titulo" },
+    el("div", { clase: "dialogo-encabezado" },
+      el("h2", { id: "quitar-factura-titulo", texto: "¿Quitar " + descripcion + "?" }),
+      el("p", { clase: "texto-suave", texto: "Se quitan sus datos del expediente para cargar la correcta. Queda registrado en el historial."
+        + (exp.estado === "CONTROLADO" ? " El expediente vuelve a «en proceso»: sin factura no está controlado (el EX se conserva)." : "") })),
+    el("div", { clase: "dialogo-cuerpo" }, el("div", { clase: "campo campo-casilla" }, conSii,
+      el("label", { for: "quitar-con-sii", texto: "Quitar también los datos de la carga en el SII (código de trámite, fecha de ingreso…)" }))),
+    el("div", { clase: "acciones dialogo-acciones" },
+      el("button", { type: "button", clase: "boton-peligro-lleno", texto: "Sí, quitar la factura", onclick: async () => {
+        estado.recargar = () => { dialogo.close(); abrirExpediente(exp.id, expEstado.paso); };
+        const actualizado = await api("POST", "/api/expedientes/" + exp.id + "/factura/quitar", { version: exp.version, con_sii: conSii.checked });
+        if (!actualizado) { avisoEnDialogo(dialogo, ultimoError()); return; }
+        dialogo.close();
+        expEstado.exp = actualizado;
+        pintarEncabezadoAsistente();
+        pintarPaso3();
+        mostrarAviso("Factura quitada" + (conSii.checked ? " (y los datos del SII)" : "") + ". Ya podés cargar la correcta.", "exito");
+      } }),
+      el("button", { type: "button", clase: "secundario", texto: "Cancelar", onclick: () => dialogo.close() })));
+  dialogo.addEventListener("close", () => dialogo.remove());
+  document.body.append(dialogo);
+  dialogo.showModal();
+}
+
 async function guardarFactura(evento) {
   evento.preventDefault();
   limpiarAvisos();
   const factura = facturaDelFormulario();
   if (Number.isNaN(factura.centavos)) { mostrarAviso("El importe de la factura no es un importe válido.", "error"); return; }
   const datos = { factura };
-  if (expEstado.sii) datos.sii = expEstado.sii;
-  if (await guardarExpediente({ datos }, "Factura" + (expEstado.sii ? " y SII guardados." : " guardada."))) {
+  const fechaIngreso = document.getElementById("sii-fecha-ingreso").value || null;
+  const siiAnterior = expEstado.exp.datos.sii || {};
+  if (expEstado.sii || fechaIngreso !== (siiAnterior.fecha_ingreso || null)) {
+    datos.sii = Object.assign({}, expEstado.sii || siiAnterior, { fecha_ingreso: fechaIngreso });
+  }
+  const mensaje = "Factura" + (expEstado.sii ? " y SII guardados." : " guardada.")
+    + (fechaIngreso ? " Fecha de ingreso al SII: " + fechaCorta(fechaIngreso) + "." : " Falta la fecha de ingreso al SII (la pide la factura en SAP).");
+  if (await guardarExpediente({ datos }, mensaje)) {
     expEstado.sii = null;
     pintarPaso3();
   }
@@ -3931,6 +4072,7 @@ async function pintarPasoFacturaSap() {
     partes.push(avisoFalta(textos.factura_sap_error));
   } else {
     if (f.aviso_largo) partes.push(avisoFalta(f.aviso_largo));
+    if (f.falta_fecha_sii) partes.push(avisoFalta(f.falta_fecha_sii));
     partes.push(tablaCopiar([
       filaCopiar("Expediente", f.expediente),
       filaCopiar("Fecha de documento", f.fecha_documento),
@@ -4046,8 +4188,8 @@ function partesEstado(exp, tramite) {
   const partes = [];
   if (exp.estado === "PENDIENTE") {
     partes.push(el("div", { clase: "mensaje mensaje-aviso" },
-      el("p", { texto: "Pendiente: " + exp.motivo_pendiente + " · seguimiento " + (exp.fecha_seguimiento || "") })),
-      el("div", { clase: "acciones" }, el("button", { type: "button", texto: "Reanudar", onclick: reanudar })));
+      el("p", {}, "Pendiente: " + exp.motivo_pendiente + " · seguimiento " + (exp.fecha_seguimiento || "") + " ",
+        el("button", { type: "button", clase: "enlace", texto: "Ver en Anotaciones", onclick: () => mostrarSolapa("anotaciones") }))));
   } else if (!ESTADOS_FINALES.includes(exp.estado)) {
     // los destinos los da el servidor según el tipo (ENVIADO solo por entrega)
     const destinos = (exp.destinos || TRANSICIONES_COMUN[exp.estado] || []).filter((d) => d !== "ENVIADO");
@@ -4060,11 +4202,6 @@ function partesEstado(exp, tramite) {
         clase: destino === "BORRADOR" || destino === "CONTROLADO" && exp.estado === "EN_FIRMA" ? "secundario" : null,
         texto: "Pasar a " + (ESTADOS_TEXTO[destino] || destino), onclick: () => cambiarEstado(destino) }))));
     }
-    partes.push(el("form", { clase: "formulario panel", novalidate: true, onsubmit: marcarPendiente },
-      el("h4", { texto: "Dejar pendiente" }),
-      campoFormulario("pend-motivo", "Motivo", entrada("")),
-      campoFormulario("pend-fecha", "Fecha de seguimiento", entrada("", { type: "date" })),
-      el("div", { clase: "acciones" }, el("button", { type: "submit", clase: "secundario", texto: "Dejar pendiente" }))));
   }
   const historial = (exp.datos.historial || []).slice().reverse();
   partes.push(el("h4", { texto: "Historial" }));
@@ -4082,12 +4219,116 @@ async function enviarEstado(ruta, cuerpo, mensaje) {
   if (!actualizado) return;
   expEstado.exp = actualizado;
   pintarEncabezadoAsistente();
-  mostrarPaso(expEstado.paso);
+  if (expEstado.solapa === "anotaciones") mostrarSolapa("anotaciones");  // «Dejar pendiente» / «Reanudar» viven ahí
+  else mostrarPaso(expEstado.paso);
   mostrarAviso(mensaje, "exito");
 }
 
 function cambiarEstado(destino) {
   return enviarEstado("/estado", { estado: destino }, "Expediente en " + (ESTADOS_TEXTO[destino] || destino) + ".");
+}
+
+/** «!» rosa que late suave: hay anotaciones importantes sin resolver. */
+function signoAtencion(cantidad, claseExtra) {
+  const texto = cantidad === 1 ? "1 anotación importante" : cantidad + " anotaciones importantes";
+  return el("span", { clase: "atencion-signo" + (claseExtra ? " " + claseExtra : ""), role: "img", "aria-label": texto, title: texto, texto: "!" });
+}
+
+/** Solapa Anotaciones: pendientes y recordatorios del expediente (las importantes marcan el expediente con «!»), y
+ * «Dejar pendiente» con motivo y fecha de seguimiento. */
+async function panelAnotaciones(contenedor) {
+  const exp = expEstado.exp;
+  cargando(contenedor);
+  const lista = await api("GET", "/api/expedientes/" + exp.id + "/anotaciones");
+  if (!lista) { vaciar(contenedor); return; }
+  const refrescar = async (mensaje) => {
+    const nuevo = await api("GET", "/api/expedientes/" + exp.id);
+    if (nuevo) { expEstado.exp = nuevo; pintarEncabezadoAsistente(); }
+    await panelAnotaciones(contenedor);
+    if (mensaje) mostrarAviso(mensaje, "exito");
+  };
+  const texto = el("textarea", { id: "anot-texto", rows: "3", clase: "texto-normal", placeholder: "Algo para no olvidar: un pendiente, un dato, un reclamo…" });
+  const importante = el("input", { type: "checkbox", id: "anot-importante" });
+  const alta = el("form", { clase: "formulario componer-comunicacion", novalidate: true, onsubmit: async (e) => {
+    e.preventDefault();
+    limpiarAvisos();
+    if (!texto.value.trim()) { mostrarAviso("Escribí la anotación.", "error"); texto.focus(); return; }
+    if (await api("POST", "/api/expedientes/" + exp.id + "/anotaciones", { texto: texto.value.trim(), importante: importante.checked })) {
+      await refrescar("Anotación guardada.");
+    }
+  } },
+  el("div", { clase: "campo campo-ancho" }, el("label", { for: "anot-texto", texto: "Nueva anotación" }), texto),
+  el("div", { clase: "acciones" },
+    el("div", { clase: "campo campo-casilla" }, importante,
+      el("label", { for: "anot-importante" }, "Importante ", el("span", { clase: "atencion-signo quieto", "aria-hidden": "true", texto: "!" }),
+        " (marca el expediente hasta resolverla)")),
+    el("button", { type: "submit", texto: "Agregar anotación" })));
+  const items = lista.map((a) => itemAnotacion(a, refrescar));
+  vaciar(contenedor,
+    el("div", { clase: "panel" },
+      el("div", { clase: "panel-titulo" }, el("h3", { texto: "Anotaciones" }),
+        exp.anotaciones_importantes ? signoAtencion(exp.anotaciones_importantes) : null),
+      alta,
+      items.length ? el("ul", { clase: "anotaciones" }, ...items) : el("p", { clase: "texto-suave", texto: "Todavía no hay anotaciones." })),
+    panelPendiente(exp));
+}
+
+function itemAnotacion(a, refrescar) {
+  const zona = el("div", {});
+  const guardar = async (cambios, mensaje) => {
+    limpiarAvisos();
+    if (await api("PUT", "/api/anotaciones/" + a.id, { version: a.version, cambios })) await refrescar(mensaje);
+  };
+  const resuelta = el("input", { type: "checkbox", id: "anot-res-" + a.id, checked: a.estado === "RESUELTA", disabled: a.estado === "ANULADA",
+    onchange: (e) => guardar({ resuelta: e.target.checked }, e.target.checked ? "Anotación resuelta." : "Anotación reabierta.") });
+  const acciones = a.estado === "ANULADA" ? [] : [
+    botonLapiz("Editar la anotación", () => {
+      if (zona.firstChild) { vaciar(zona); return; }
+      const texto = el("textarea", { id: "anot-ed-" + a.id, rows: "3", clase: "texto-normal" }, a.texto);
+      const imp = el("input", { type: "checkbox", id: "anot-ed-imp-" + a.id, checked: Boolean(a.importante) });
+      zona.append(el("form", { clase: "formulario", novalidate: true, onsubmit: (e) => {
+        e.preventDefault();
+        if (!texto.value.trim()) { limpiarAvisos(); mostrarAviso("Escribí la anotación.", "error"); return; }
+        guardar({ texto: texto.value.trim(), importante: imp.checked }, "Anotación guardada.");
+      } },
+      el("div", { clase: "campo campo-ancho" }, el("label", { for: "anot-ed-" + a.id, texto: "Texto" }), texto),
+      el("div", { clase: "acciones" }, el("div", { clase: "campo campo-casilla" }, imp, el("label", { for: "anot-ed-imp-" + a.id, texto: "Importante" })),
+        el("button", { type: "submit", texto: "Guardar" }),
+        el("button", { type: "button", clase: "secundario", texto: "Cancelar", onclick: () => vaciar(zona) }))));
+    }),
+    el("button", { type: "button", clase: "secundario boton-chico", texto: "Anular…", onclick: async () => {
+      if (!window.confirm("¿Anular esta anotación? Queda tachada en la lista (no se borra).")) return;
+      limpiarAvisos();
+      if (await api("POST", "/api/anotaciones/" + a.id + "/anular", { version: a.version })) await refrescar("Anotación anulada.");
+    } })];
+  const meta = [formatoFechaHora(a.creado), a.usuario ? "anotó " + a.usuario : "",
+    a.estado === "RESUELTA" ? "resuelta el " + fechaCorta(a.fecha_resuelta) : "", a.estado === "ANULADA" ? "anulada" : ""];
+  return el("li", { clase: "anotacion" + (a.importante && a.estado === "ABIERTA" ? " importante" : "") + " anotacion-" + a.estado.toLowerCase() },
+    el("div", { clase: "anotacion-cabecera" },
+      el("div", { clase: "campo campo-casilla" }, resuelta, el("label", { for: "anot-res-" + a.id, clase: "texto-suave", texto: "Resuelta" })),
+      a.importante && a.estado === "ABIERTA" ? signoAtencion(1) : null,
+      el("span", { clase: "comunicacion-acciones" }, ...acciones)),
+    el("p", { clase: "anotacion-texto", texto: a.texto }),
+    el("p", { clase: "comunicacion-meta", texto: meta.filter(Boolean).join(" · ") }),
+    zona);
+}
+
+/** «Dejar pendiente» (motivo + fecha de seguimiento) o, si ya está pendiente, «Reanudar». */
+function panelPendiente(exp) {
+  if (exp.estado === "PENDIENTE") {
+    return el("div", { clase: "panel" }, el("h3", { texto: "Expediente pendiente" }),
+      el("div", { clase: "mensaje mensaje-aviso" },
+        el("p", { texto: "Motivo: " + exp.motivo_pendiente + " · seguimiento " + (exp.fecha_seguimiento ? fechaCorta(exp.fecha_seguimiento) : "") })),
+      el("div", { clase: "acciones" }, el("button", { type: "button", texto: "Reanudar", onclick: reanudar })));
+  }
+  if (ESTADOS_FINALES.includes(exp.estado)) return null;
+  return el("form", { clase: "formulario panel", novalidate: true, onsubmit: marcarPendiente },
+    el("h3", { texto: "Dejar pendiente" }),
+    el("p", { clase: "texto-suave", texto: "El expediente queda en espera con un motivo y una fecha para retomarlo." }),
+    el("div", { clase: "grilla-comunicacion" },
+      campoFormulario("pend-motivo", "Motivo", entrada("")),
+      campoFormulario("pend-fecha", "Fecha de seguimiento", entrada("", { type: "date" }))),
+    el("div", { clase: "acciones" }, el("button", { type: "submit", clase: "secundario", texto: "Dejar pendiente" })));
 }
 
 function marcarPendiente(evento) {
@@ -4540,7 +4781,8 @@ function tablaFacturaSap(entrega) {
     }
     if (abierto) {
       const f = x.factura_sap;
-      cuerpo.append(el("tr", { clase: "fila-edicion" }, el("td", { colspan: String(columnas.length) }, f
+      cuerpo.append(el("tr", { clase: "fila-edicion" }, el("td", { colspan: String(columnas.length) },
+        f && f.falta_fecha_sii ? avisoFalta(f.falta_fecha_sii) : null, f
         ? tablaCopiar([filaCopiar("Expediente", f.expediente), filaCopiar("Fecha de documento", f.fecha_documento),
           filaCopiar("Fecha de contabilización", f.fecha_contabilizacion), filaCopiar("Importe", f.importe),
           filaCopiar("Texto (" + f.largo_texto + " caracteres)", f.texto), filaCopiar("Asignación", f.asignacion),
@@ -5357,7 +5599,13 @@ function itemComunicacion(c, opciones) {
       }
     } }));
   }
+  const zonaEdicion = el("div", {});
+  const hilo = hiloComunicacion(c, opciones);
   if (c.estado !== "ANULADA") {
+    acciones.push(botonLapiz("Editar la comunicación", async () => {
+      if (zonaEdicion.firstChild) { vaciar(zonaEdicion); return; }
+      zonaEdicion.append(await formularioComunicacion({ sap: c.sap, razon: c.razon_social, existente: c }, opciones.recargar));
+    }));
     acciones.push(el("button", { type: "button", clase: "secundario boton-chico", texto: "Anular…", onclick: async () => {
       const motivo = window.prompt("Motivo de la anulación (queda registrado):", "");
       if (motivo === null) return;
@@ -5369,10 +5617,12 @@ function itemComunicacion(c, opciones) {
       }
     } }));
   }
-  const meta = [fechaCorta(c.fecha) + " (" + hace(c.dias) + ")", c.usuario ? "cargó " + c.usuario : ""];
+  const meta = [fechaCorta(c.fecha), c.usuario ? "cargó " + c.usuario : "",
+    c.ultima_actividad && c.ultima_actividad !== c.fecha ? "última actualización " + fechaCorta(c.ultima_actividad) + " (" + hace(c.dias) + ")"
+      : hace(c.dias)];
   if (c.estado === "RESUELTA") meta.push("resuelta el " + fechaCorta(c.fecha_resuelta) + (c.resolucion ? ": " + c.resolucion : ""));
   if (c.estado === "ANULADA") meta.push("anulada: «" + c.motivo_anulacion + "»");
-  if (c.estado === "PENDIENTE") meta.push("recordar a los " + c.plazo_dias + " días");
+  if (c.estado === "PENDIENTE") meta.push("recordar a los " + c.plazo_dias + " días de la última novedad");
   return el("li", { clase: "comunicacion" + (c.vencida ? " vencida" : c.estado === "PENDIENTE" ? " pendiente" : "")
     + (c.estado === "ANULADA" ? " anulada" : ""), "data-ic": ICONO_VIA[c.via] || "•" },
   el("div", { clase: "comunicacion-cabecera" },
@@ -5386,7 +5636,114 @@ function itemComunicacion(c, opciones) {
     c.expediente_id ? " · " : null,
     c.expediente_id ? el("button", { type: "button", clase: "enlace", texto: "Expediente " + c.expediente_id
       + (c.expediente_periodo ? " (" + c.expediente_periodo + ")" : ""), onclick: () => irAExpedienteComunicaciones(c.expediente_id) }) : null) : null,
-  el("p", { clase: "comunicacion-meta", texto: meta.filter(Boolean).join(" · ") }));
+  el("p", { clase: "comunicacion-meta", texto: meta.filter(Boolean).join(" · ") }),
+  zonaEdicion,
+  hilo);
+}
+
+const SENTIDO_ACTUALIZACION = { ENVIADA: "Enviada a ", RECIBIDA: "Recibida de ", NOTA: "Nota interna" };
+
+/** Hilo de la comunicación: sus actualizaciones en orden y «Agregar actualización» (que puede resolverla o reabrirla). */
+function hiloComunicacion(c, opciones) {
+  const items = (c.actualizaciones || []).map((a) => itemActualizacion(a, opciones));
+  const zona = el("div", {});
+  const agregar = c.estado === "ANULADA" ? null : el("button", { type: "button", clase: "secundario boton-chico",
+    texto: c.estado === "RESUELTA" ? "+ Agregar actualización (reabrir)" : "+ Agregar actualización",
+    onclick: () => {
+      if (zona.firstChild) { vaciar(zona); return; }
+      zona.append(formularioActualizacion(c, opciones.recargar));
+      zona.querySelector("textarea").focus();
+    } });
+  if (!items.length && !agregar) return null;
+  return el("div", { clase: "hilo" },
+    items.length ? el("ol", { clase: "hilo-lista", "aria-label": "Actualizaciones de «" + c.asunto + "»" }, ...items) : null,
+    zona,
+    agregar ? el("div", { clase: "acciones" }, agregar) : null);
+}
+
+function itemActualizacion(a, opciones) {
+  const quien = a.sentido === "NOTA" ? "Nota interna" : (a.via ? a.via + " · " : "")
+    + (a.con_quien ? SENTIDO_ACTUALIZACION[a.sentido] + a.con_quien : (a.sentido === "RECIBIDA" ? "Recibida" : "Enviada"));
+  const cuerpo = el("p", { clase: "hilo-texto", texto: a.texto });
+  const zona = el("div", {});
+  const acciones = a.anulada ? [] : [
+    botonLapiz("Editar la actualización", () => {
+      if (zona.firstChild) { vaciar(zona); return; }
+      const fecha = entrada(a.fecha, { type: "date", id: "act-fecha-" + a.id });
+      const texto = el("textarea", { id: "act-texto-" + a.id, rows: "3", clase: "texto-normal" }, a.texto);
+      zona.append(el("form", { clase: "formulario", novalidate: true, onsubmit: async (e) => {
+        e.preventDefault();
+        limpiarAvisos();
+        if (!texto.value.trim()) { mostrarAviso("Escribí la actualización.", "error"); return; }
+        if (await api("PUT", "/api/comunicaciones/actualizaciones/" + a.id, { version: a.version,
+          cambios: { fecha: fecha.value, texto: texto.value.trim() } })) { mostrarAviso("Actualización guardada.", "exito"); opciones.recargar(); }
+      } },
+      campoFormulario("act-fecha-" + a.id, "Fecha", fecha),
+      el("div", { clase: "campo campo-ancho" }, el("label", { for: "act-texto-" + a.id, texto: "Texto" }), texto),
+      el("div", { clase: "acciones" }, el("button", { type: "submit", texto: "Guardar" }),
+        el("button", { type: "button", clase: "secundario", texto: "Cancelar", onclick: () => vaciar(zona) }))));
+    }),
+    el("button", { type: "button", clase: "secundario boton-chico", texto: "Anular…", onclick: async () => {
+      const motivo = window.prompt("Motivo de la anulación de esta actualización (queda registrado):", "");
+      if (motivo === null) return;
+      limpiarAvisos();
+      if (!motivo.trim()) { mostrarAviso("Escribí el motivo de la anulación.", "error"); return; }
+      if (await api("POST", "/api/comunicaciones/actualizaciones/" + a.id + "/anular", { version: a.version, motivo: motivo.trim() })) {
+        mostrarAviso("Actualización anulada.", "exito");
+        opciones.recargar();
+      }
+    } })];
+  return el("li", { clase: "hilo-item hilo-" + a.sentido.toLowerCase() + (a.anulada ? " anulada" : "") },
+    el("div", { clase: "hilo-cabecera" },
+      el("strong", { texto: fechaCorta(a.fecha) }),
+      el("span", { clase: "texto-suave", texto: quien }),
+      a.anulada ? el("span", { clase: "pastilla pastilla-neutra", texto: "Anulada" }) : null,
+      el("span", { clase: "comunicacion-acciones" }, ...acciones)),
+    cuerpo,
+    el("p", { clase: "comunicacion-meta", texto: [a.usuario ? "cargó " + a.usuario : "", a.anulada ? "anulada: «" + a.motivo_anulacion + "»" : ""]
+      .filter(Boolean).join(" · ") }),
+    zona);
+}
+
+/** Nueva actualización del hilo: fecha, si fue enviada, recibida o es una nota interna, vía, con quién, texto y estado. */
+function formularioActualizacion(c, alGuardar) {
+  const id = (x) => "act-" + c.id + "-" + x;
+  const sentido = selector("ENVIADA", [["ENVIADA", "Enviada"], ["RECIBIDA", "Recibida"], ["NOTA", "Nota interna"]]);
+  sentido.id = id("sentido");
+  const via = selector(c.via, VIAS_COMUNICACION.map((v) => [v, v]));
+  via.id = id("via");
+  const quien = entrada(c.con_quien || "", { id: id("quien"), autocomplete: "off" });
+  const opcionesEstado = c.estado === "PENDIENTE"
+    ? [["", "Sigue pendiente de respuesta"], ["RESUELTA", "Resuelve la comunicación"]]
+    : c.estado === "RESUELTA" ? [["PENDIENTE", "Reabre: queda pendiente de respuesta"], ["", "Sigue resuelta"]]
+      : [["", "Sin cambios"], ["PENDIENTE", "Queda pendiente de respuesta"], ["RESUELTA", "Resuelve la comunicación"]];
+  const estadoNuevo = selector(opcionesEstado[0][0], opcionesEstado);
+  estadoNuevo.id = id("estado");
+  const sinVia = () => { via.disabled = sentido.value === "NOTA"; quien.disabled = sentido.value === "NOTA"; };
+  sentido.addEventListener("change", sinVia);
+  const form = el("form", { clase: "formulario componer-comunicacion", novalidate: true, onsubmit: async (e) => {
+    e.preventDefault();
+    limpiarAvisos();
+    const texto = document.getElementById(id("texto")).value.trim();
+    if (!texto) { mostrarAviso("Escribí la actualización.", "error"); return; }
+    const cuerpo = { version: c.version, fecha: document.getElementById(id("fecha")).value, sentido: sentido.value, via: via.value,
+      con_quien: quien.value.trim(), texto, estado: estadoNuevo.value };
+    if (await api("POST", "/api/comunicaciones/" + c.id + "/actualizaciones", cuerpo)) {
+      mostrarAviso(cuerpo.estado === "RESUELTA" ? "Actualización agregada: comunicación resuelta." : "Actualización agregada.", "exito");
+      alGuardar();
+    }
+  } },
+  el("div", { clase: "grilla-comunicacion" },
+    campoFormulario(id("fecha"), "Fecha", entrada(hoyIso(), { type: "date" })),
+    campoFormulario(id("sentido"), "Tipo", sentido),
+    campoFormulario(id("via"), "Vía", via),
+    campoFormulario(id("quien"), "Con quién", quien)),
+  el("div", { clase: "campo campo-ancho" }, el("label", { for: id("texto"), texto: "Actualización" }),
+    el("textarea", { id: id("texto"), rows: "3", clase: "texto-normal", placeholder: "Qué pasó: respuesta, llamado, reclamo, novedad…" })),
+  campoFormulario(id("estado"), "Estado de la comunicación", estadoNuevo),
+  el("div", { clase: "acciones" }, el("button", { type: "submit", texto: "Agregar al hilo" }),
+    el("button", { type: "button", clase: "secundario", texto: "Cancelar", onclick: () => form.remove() })));
+  return form;
 }
 
 function irAExpedienteComunicaciones(id) {
@@ -5403,11 +5760,13 @@ async function formularioComunicacion(opciones, alGuardar) {
     contactos = ficha ? ficha.contactos.filter((x) => x.activo) : [];
     limpiarAvisos();
   }
-  const id = (c) => "com-" + c;
+  const id = (c) => "com-" + (opciones.existente ? opciones.existente.id + "-" : "") + c;
   const lista = el("datalist", { id: id("quienes") }, ...contactos.map((x) => el("option", {
     value: x.nombre + (opciones.razon ? " (" + opciones.razon + ")" : "") })), ...DESTINOS_HABITUALES.map((d) => el("option", { value: d })));
+  const previo = opciones.existente || null;
   const requiere = el("input", { type: "checkbox", id: id("requiere") });
-  const plazo = entrada("3", { id: id("plazo"), type: "number", min: "0", max: "90", inputmode: "numeric", clase: "entrada-corta" });
+  if (previo && previo.requiere_respuesta) requiere.checked = true;
+  const plazo = entrada(previo ? String(previo.plazo_dias) : "3", { id: id("plazo"), type: "number", min: "0", max: "90", inputmode: "numeric", clase: "entrada-corta" });
   const form = el("form", { clase: "panel formulario componer-comunicacion", novalidate: true, onsubmit: async (e) => {
     e.preventDefault();
     limpiarAvisos();
@@ -5416,23 +5775,32 @@ async function formularioComunicacion(opciones, alGuardar) {
       asunto: valor("asunto").trim(), detalle: valor("detalle").trim(), requiere_respuesta: requiere.checked,
       plazo_dias: Number(valor("plazo") || 3), expediente_id: opciones.expediente_id || null, sap: opciones.sap || null };
     if (!cuerpo.asunto) { mostrarAviso("Escribí el asunto de la comunicación.", "error"); return; }
+    if (previo) {
+      const cambios = Object.fromEntries(["fecha", "via", "sentido", "con_quien", "asunto", "detalle", "requiere_respuesta", "plazo_dias"]
+        .map((k) => [k, cuerpo[k]]));
+      if (await api("PUT", "/api/comunicaciones/" + previo.id, { version: previo.version, cambios })) {
+        mostrarAviso("Comunicación guardada.", "exito");
+        alGuardar();
+      }
+      return;
+    }
     if (await api("POST", "/api/comunicaciones", cuerpo)) { mostrarAviso("Comunicación registrada.", "exito"); alGuardar(); }
   } },
-  el("h4", { texto: "Nueva comunicación" }),
+  el("h4", { texto: previo ? "Editar comunicación" : "Nueva comunicación" }),
   el("div", { clase: "grilla-comunicacion" },
-    campoFormulario(id("fecha"), "Fecha", entrada(hoy, { type: "date" })),
-    campoFormulario(id("via"), "Vía", selector("Mail", VIAS_COMUNICACION.map((v) => [v, v]))),
-    campoFormulario(id("sentido"), "Sentido", selector("RECIBIDA", [["RECIBIDA", "Recibida"], ["ENVIADA", "Enviada"]])),
-    campoFormulario(id("quien"), "Con quién", entrada("", { list: id("quienes"), autocomplete: "off",
+    campoFormulario(id("fecha"), "Fecha", entrada(previo ? previo.fecha : hoy, { type: "date" })),
+    campoFormulario(id("via"), "Vía", selector(previo ? previo.via : "Mail", VIAS_COMUNICACION.map((v) => [v, v]))),
+    campoFormulario(id("sentido"), "Sentido", selector(previo ? previo.sentido : "RECIBIDA", [["RECIBIDA", "Recibida"], ["ENVIADA", "Enviada"]])),
+    campoFormulario(id("quien"), "Con quién", entrada(previo ? previo.con_quien : "", { list: id("quienes"), autocomplete: "off",
       placeholder: contactos.length ? "Elegí un contacto o escribí" : "Proveedor, depósito, Nivel Central…" }))),
   lista,
-  campoFormulario(id("asunto"), "Asunto", entrada("", { autocomplete: "off", placeholder: "Por ejemplo: ¿cuándo se paga la FC 759?" })),
+  campoFormulario(id("asunto"), "Asunto", entrada(previo ? previo.asunto : "", { autocomplete: "off", placeholder: "Por ejemplo: ¿cuándo se paga la FC 759?" })),
   el("div", { clase: "campo campo-ancho" }, el("label", { for: id("detalle"), texto: "Detalle" }),
-    el("textarea", { id: id("detalle"), rows: "3", clase: "texto-normal" })),
+    el("textarea", { id: id("detalle"), rows: "3", clase: "texto-normal" }, previo ? previo.detalle : "")),
   el("div", { clase: "acciones" },
     el("div", { clase: "campo campo-casilla" }, requiere, el("label", { for: id("requiere"), texto: "Queda pendiente de respuesta: recordarme a los" })),
     plazo, el("span", { clase: "texto-suave", texto: "días, en Inicio" })),
-  el("div", { clase: "acciones" }, el("button", { type: "submit", texto: "Guardar comunicación" }),
+  el("div", { clase: "acciones" }, el("button", { type: "submit", texto: previo ? "Guardar cambios" : "Guardar comunicación" }),
     el("button", { type: "button", clase: "secundario", texto: "Cancelar", onclick: () => form.remove() })));
   return form;
 }

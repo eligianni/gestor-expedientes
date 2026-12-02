@@ -59,7 +59,8 @@ def _factura(ctx):
 
 
 def _sii(ctx):
-    return _datos(ctx).get("sii") or {}
+    # La fecha de ingreso al SII se tipea aparte (solo para SAP): sola no cuenta como SII cargado.
+    return {k: v for k, v in (_datos(ctx).get("sii") or {}).items() if k != "fecha_ingreso"}
 
 
 def _remitos(ctx):

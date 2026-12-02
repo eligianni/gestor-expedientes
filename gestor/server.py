@@ -608,6 +608,26 @@ def comunicacion_anular(h, m, cuerpo):
     return 200, _ok(negocio.anular_comunicacion(h.conexion(), m.group("id"), datos.get("version"), datos.get("motivo")))
 
 
+def comunicacion_editar(h, m, cuerpo):
+    datos = leer_json(h, cuerpo)
+    return 200, _ok(negocio.editar_comunicacion(h.conexion(), m.group("id"), datos.get("version"), datos.get("cambios")))
+
+
+def actualizacion_agregar(h, m, cuerpo):
+    datos = leer_json(h, cuerpo)
+    return 200, _ok(negocio.agregar_actualizacion(h.conexion(), m.group("id"), datos.get("version"), datos))
+
+
+def actualizacion_editar(h, m, cuerpo):
+    datos = leer_json(h, cuerpo)
+    return 200, _ok(negocio.editar_actualizacion(h.conexion(), m.group("id"), datos.get("version"), datos.get("cambios")))
+
+
+def actualizacion_anular(h, m, cuerpo):
+    datos = leer_json(h, cuerpo)
+    return 200, _ok(negocio.anular_actualizacion(h.conexion(), m.group("id"), datos.get("version"), datos.get("motivo")))
+
+
 def proveedores_listar(h, m, cuerpo):
     return 200, _ok(negocio.listar_proveedores(h.conexion(), _consulta(h).get("buscar") or ""))
 
@@ -834,6 +854,28 @@ def remitos_pegar(h, m, cuerpo):
     ))
 
 
+def anotaciones_listar(h, m, cuerpo):
+    return 200, _ok(negocio.listar_anotaciones(h.conexion(), m.group("id")))
+
+
+def anotacion_crear(h, m, cuerpo):
+    return 200, _ok(negocio.crear_anotacion(h.conexion(), m.group("id"), leer_json(h, cuerpo)))
+
+
+def anotacion_editar(h, m, cuerpo):
+    datos = leer_json(h, cuerpo)
+    return 200, _ok(negocio.editar_anotacion(h.conexion(), m.group("id"), datos.get("version"), datos.get("cambios")))
+
+
+def anotacion_anular(h, m, cuerpo):
+    return 200, _ok(negocio.anular_anotacion(h.conexion(), m.group("id"), leer_json(h, cuerpo).get("version")))
+
+
+def expediente_quitar_factura(h, m, cuerpo):
+    datos = leer_json(h, cuerpo)
+    return 200, _ok(negocio.quitar_factura(h.conexion(), m.group("id"), datos.get("version"), bool(datos.get("con_sii"))))
+
+
 def expediente_anular(h, m, cuerpo):
     datos = leer_json(h, cuerpo)
     return 200, _ok(negocio.anular_expediente(h.conexion(), m.group("id"), datos.get("version"), datos.get("motivo")))
@@ -902,6 +944,11 @@ RUTAS = [
     ("POST", re.compile(r"/api/expedientes/(?P<id>\d+)/tramite"), expediente_tramite),
     ("GET", re.compile(r"/api/expedientes/(?P<id>\d+)/tramite"), expediente_tramite_textos),
     ("POST", re.compile(r"/api/expedientes/(?P<id>\d+)/a-centralizada"), expediente_a_centralizada),
+    ("POST", re.compile(r"/api/expedientes/(?P<id>\d+)/factura/quitar"), expediente_quitar_factura),
+    ("GET", re.compile(r"/api/expedientes/(?P<id>\d+)/anotaciones"), anotaciones_listar),
+    ("POST", re.compile(r"/api/expedientes/(?P<id>\d+)/anotaciones"), anotacion_crear),
+    ("PUT", re.compile(r"/api/anotaciones/(?P<id>\d+)"), anotacion_editar),
+    ("POST", re.compile(r"/api/anotaciones/(?P<id>\d+)/anular"), anotacion_anular),
     ("GET", re.compile(r"/api/centralizadas/comunes"), centralizadas_comunes),
     ("POST", re.compile(r"/api/centralizadas/comunes/convertir"), centralizadas_comunes_convertir),
     ("PUT", re.compile(r"/api/expedientes/(?P<id>\d+)/carpeta"), expediente_carpeta),
@@ -929,6 +976,10 @@ RUTAS = [
     ("POST", re.compile(r"/api/comunicaciones"), comunicacion_crear),
     ("POST", re.compile(r"/api/comunicaciones/(?P<id>\d+)/resolver"), comunicacion_resolver),
     ("POST", re.compile(r"/api/comunicaciones/(?P<id>\d+)/anular"), comunicacion_anular),
+    ("PUT", re.compile(r"/api/comunicaciones/(?P<id>\d+)"), comunicacion_editar),
+    ("POST", re.compile(r"/api/comunicaciones/(?P<id>\d+)/actualizaciones"), actualizacion_agregar),
+    ("PUT", re.compile(r"/api/comunicaciones/actualizaciones/(?P<id>\d+)"), actualizacion_editar),
+    ("POST", re.compile(r"/api/comunicaciones/actualizaciones/(?P<id>\d+)/anular"), actualizacion_anular),
     ("GET", re.compile(r"/api/proveedores"), proveedores_listar),
     ("GET", re.compile(r"/api/proveedores/(?P<sap>\w+)"), proveedor_ficha),
     ("PUT", re.compile(r"/api/proveedores/(?P<sap>\w+)"), proveedor_editar),
