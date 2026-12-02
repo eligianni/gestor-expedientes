@@ -222,12 +222,25 @@ CREATE TABLE IF NOT EXISTS comunicacion_actualizacion (
   version INTEGER NOT NULL DEFAULT 1
 );
 
+CREATE TABLE IF NOT EXISTS anotacion (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  expediente_id INTEGER NOT NULL REFERENCES expediente (id),
+  texto TEXT NOT NULL,
+  importante INTEGER NOT NULL DEFAULT 0 CHECK (importante IN (0, 1)),
+  estado TEXT NOT NULL DEFAULT 'ABIERTA' CHECK (estado IN ('ABIERTA', 'RESUELTA', 'ANULADA')),
+  fecha_resuelta TEXT,
+  usuario TEXT NOT NULL DEFAULT '',
+  creado TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE INDEX IF NOT EXISTS ix_anotacion_expediente ON anotacion (expediente_id, estado);
 CREATE INDEX IF NOT EXISTS ix_actualizacion_comunicacion ON comunicacion_actualizacion (comunicacion_id);
 CREATE INDEX IF NOT EXISTS ix_comunicacion_expediente ON comunicacion (expediente_id);
 CREATE INDEX IF NOT EXISTS ix_comunicacion_estado ON comunicacion (estado, fecha);
 CREATE INDEX IF NOT EXISTS ix_contacto_sap ON contacto (sap);
 """
-TABLAS_SEGUIMIENTO = ("comunicacion", "contacto", "comunicacion_actualizacion")
+TABLAS_SEGUIMIENTO = ("comunicacion", "contacto", "comunicacion_actualizacion", "anotacion")
 
 # Lista blanca de nombres dinámicos: se llena al inicializar con PRAGMA table_info.
 COLUMNAS = {}

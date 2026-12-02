@@ -114,6 +114,7 @@ usa solo `var(--...)`. Sin modo oscuro.
 | `--neutro-fondo` | `#EEF1F5` | fuera de vigencia, hover, pastilla neutra |
 | `--naranja` | `#C2410C` | borde OC por vencer |
 | `--foco` | `#1F4E8C` | `outline: 3px solid var(--foco); outline-offset: 2px` |
+| `--atencion` / `--atencion-fondo` | `#C2185B` / `#FCE4EC` | «!» rosa de anotación importante (`--atencion-halo` para el latido) |
 
 - **Tipo:** Inter guardada en `web/fuentes/inter.woff2` (OFL, licencia al lado), con `"Segoe UI", system-ui` de respaldo;
   cuerpo 14px/1.55; títulos 22/17/16px peso 700/650; encabezados de tabla 12px; mono `Consolas` 14px;
@@ -125,6 +126,7 @@ usa solo `var(--...)`. Sin modo oscuro.
 - **Estados:** pastillas (`.pastilla .pastilla-<tono>`) con la palabra siempre visible; calendario con letra (`-` `V` `C` `P`
   `A` `M` `·`) y marcas ● ◆. Nunca solo color.
 - **Motion:** solo transiciones de color de 120ms `ease-out`; `transition: none` con `prefers-reduced-motion: reduce`.
+  Única animación: el «!» de atención (`.atencion-signo`, `@keyframes latido`, 2.4s, muy suave), quieto con movimiento reducido.
 
 ## Environment
 
@@ -315,6 +317,12 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   centralizadas, por efector). No reclama meses sin validar (calendario y tablero pasan esos meses a «fuera»), no avisa
   que vence ni que se agota, y se marca «Cerrada · consumida» en la lista y la ficha de la OC, el calendario y el tablero
   (`cerrada` en `listar_oc`, `ficha_oc`, `calendario` y `tablero_centralizadas`).
+- Anotaciones del expediente: solapa «Anotaciones» al lado de «Historial» (`panelAnotaciones` en `app.js`), tabla
+  `anotacion` en `db.ESQUEMA_SEGUIMIENTO` (`listar_anotaciones`, `crear_anotacion`, `editar_anotacion` con `resuelta`,
+  `anular_anotacion`; `/api/expedientes/<id>/anotaciones`, `/api/anotaciones/<id>[/anular]`). Las importantes abiertas
+  (`anotaciones_importantes` en `obtener_expediente` y `listar_expedientes`) muestran el «!» rosa (`signoAtencion`) en la
+  solapa, el título y la lista. «Dejar pendiente» / «Reanudar» se movieron a esa solapa (`panelPendiente`); el paso de
+  estado solo avisa.
 - Quitar la factura cargada por error: «Quitar factura…» en «Factura y SII» (`abrirDialogoQuitarFactura`, con confirmación
   y casilla para quitar también el SII) → `POST /api/expedientes/<id>/factura/quitar` → `negocio.quitar_factura`: vacía
   `datos.factura` y la columna `factura`, historial QUITAR_FACTURA; un CONTROLADO vuelve a BORRADOR (PARA_FACTURAR en

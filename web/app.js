@@ -1963,7 +1963,8 @@ function tablaExpedientesLista(expedientes) {
       el("td", { clase: "izq" }, el("span", { clase: "celda-proveedor" },
         el("span", { clase: "iniciales", "aria-hidden": "true", texto: iniciales(x.razon_social) }),
         el("button", { type: "button", clase: "enlace", texto: x.razon_social || "Sin proveedor", "aria-label": "Abrir el expediente " + x.id,
-          onclick: (e) => { e.stopPropagation(); abrir(); } }))),
+          onclick: (e) => { e.stopPropagation(); abrir(); } }),
+        x.anotaciones_importantes ? signoAtencion(x.anotaciones_importantes) : null)),
       el("td", { clase: "numero", texto: String(x.id) }),
       el("td", { clase: "mono", texto: x.oc || "—" }),
       el("td", { texto: x.periodo || "—" }),
@@ -2108,7 +2109,11 @@ function pintarEncabezadoAsistente() {
   document.getElementById("asistente-avatar").textContent = iniciales(exp.razon_social);
   titulo.replaceChildren(document.createTextNode(exp.razon_social || "Sin proveedor"), " ",
     exp.instancia && !central ? pastillaInstancia(exp.instancia)
-      : el("span", { clase: "pastilla pastilla-" + (TONO_ESTADO[exp.estado] || "neutra"), texto: ESTADOS_CENTRALIZADA_TEXTO[exp.estado] || exp.estado }));
+      : el("span", { clase: "pastilla pastilla-" + (TONO_ESTADO[exp.estado] || "neutra"), texto: ESTADOS_CENTRALIZADA_TEXTO[exp.estado] || exp.estado }),
+    exp.anotaciones_importantes ? " " : null,
+    exp.anotaciones_importantes ? el("button", { type: "button", clase: "atencion-chip", onclick: () => mostrarSolapa("anotaciones"),
+      title: "Ver las anotaciones importantes" }, signoAtencion(exp.anotaciones_importantes),
+    exp.anotaciones_importantes === 1 ? "1 anotación importante" : exp.anotaciones_importantes + " anotaciones importantes") : null);
   document.getElementById("asistente-anular").hidden = exp.estado === "ANULADO";
   resumen.textContent = [
     (central ? "Validación " : "Expediente ") + exp.id,
@@ -2157,13 +2162,16 @@ function pintarEncabezadoAsistente() {
     tarjetaResumen("Expediente (EX)", gde.expediente ? gde.expediente.replace(/-\s*-?INSSJP.*$/, "") : "",
       gde.expediente ? "Caratulado" : "Sin caratular", true),
     tarjetaResumen("Instancia", pastillaInstancia(instancia), instancia.detalle || ""));
-  // Solapas: Trámite · Comunicaciones · Historial
-  const solapas = [["tramite", "Trámite"], ["comunicaciones", "Comunicaciones"], ["historial", "Historial"]];
+  // Solapas: Trámite · Comunicaciones · Anotaciones · Historial
+  const solapas = [["tramite", "Trámite"], ["comunicaciones", "Comunicaciones"], ["anotaciones", "Anotaciones"], ["historial", "Historial"]];
   vaciar(document.getElementById("asistente-solapas"), ...solapas.map(([clave, texto]) => el("button", {
     type: "button", role: "tab", "aria-selected": (expEstado.solapa || "tramite") === clave ? "true" : "false",
     onclick: () => mostrarSolapa(clave) }, texto,
   clave === "comunicaciones" && exp.comunicaciones_pendientes
-    ? el("span", { clase: "pastilla pastilla-aviso solapa-cuenta", texto: exp.comunicaciones_pendientes + " sin responder" }) : null)));
+    ? el("span", { clase: "pastilla pastilla-aviso solapa-cuenta", texto: exp.comunicaciones_pendientes + " sin responder" }) : null,
+  clave === "anotaciones" && exp.anotaciones_importantes ? signoAtencion(exp.anotaciones_importantes, "solapa-cuenta") : null,
+  clave === "anotaciones" && !exp.anotaciones_importantes && exp.anotaciones_abiertas
+    ? el("span", { clase: "pastilla pastilla-neutra solapa-cuenta", texto: String(exp.anotaciones_abiertas) }) : null)));
   // Detalles (columna derecha)
   const oc = ficha && ficha.oc ? ficha.oc : {};
   const tramite = datos.tramite || {};
@@ -2204,6 +2212,7 @@ function mostrarSolapa(clave, sinPintar) {
   document.querySelector('nav[aria-label="Etapas del expediente"]').hidden = clave !== "tramite";
   document.getElementById("asistente-comunicaciones").hidden = clave !== "comunicaciones";
   document.getElementById("asistente-historial").hidden = clave !== "historial";
+  document.getElementById("asistente-anotaciones").hidden = clave !== "anotaciones";
   for (const boton of document.querySelectorAll("#asistente-solapas button")) {
     boton.setAttribute("aria-selected", boton.textContent.toLowerCase().startsWith(clave === "tramite" ? "trámite" : clave) ? "true" : "false");
   }
@@ -2213,6 +2222,8 @@ function mostrarSolapa(clave, sinPintar) {
     panelComunicaciones(document.getElementById("asistente-comunicaciones"),
       { expediente_id: exp.id, sap: exp.sap, titulo: "Comunicaciones del expediente " + exp.id,
         alCambiar: async () => { const nuevo = await api("GET", "/api/expedientes/" + exp.id); if (nuevo) { expEstado.exp = nuevo; pintarEncabezadoAsistente(); } } });
+  } else if (clave === "anotaciones") {
+    panelAnotaciones(document.getElementById("asistente-anotaciones"));
   } else if (clave === "historial") {
     const historial = (exp.datos.historial || []).slice().reverse();
     vaciar(document.getElementById("asistente-historial"), el("div", { clase: "panel" }, el("h3", { texto: "Historial" }),
@@ -4162,8 +4173,8 @@ function partesEstado(exp, tramite) {
   const partes = [];
   if (exp.estado === "PENDIENTE") {
     partes.push(el("div", { clase: "mensaje mensaje-aviso" },
-      el("p", { texto: "Pendiente: " + exp.motivo_pendiente + " · seguimiento " + (exp.fecha_seguimiento || "") })),
-      el("div", { clase: "acciones" }, el("button", { type: "button", texto: "Reanudar", onclick: reanudar })));
+      el("p", {}, "Pendiente: " + exp.motivo_pendiente + " · seguimiento " + (exp.fecha_seguimiento || "") + " ",
+        el("button", { type: "button", clase: "enlace", texto: "Ver en Anotaciones", onclick: () => mostrarSolapa("anotaciones") }))));
   } else if (!ESTADOS_FINALES.includes(exp.estado)) {
     // los destinos los da el servidor según el tipo (ENVIADO solo por entrega)
     const destinos = (exp.destinos || TRANSICIONES_COMUN[exp.estado] || []).filter((d) => d !== "ENVIADO");
@@ -4176,11 +4187,6 @@ function partesEstado(exp, tramite) {
         clase: destino === "BORRADOR" || destino === "CONTROLADO" && exp.estado === "EN_FIRMA" ? "secundario" : null,
         texto: "Pasar a " + (ESTADOS_TEXTO[destino] || destino), onclick: () => cambiarEstado(destino) }))));
     }
-    partes.push(el("form", { clase: "formulario panel", novalidate: true, onsubmit: marcarPendiente },
-      el("h4", { texto: "Dejar pendiente" }),
-      campoFormulario("pend-motivo", "Motivo", entrada("")),
-      campoFormulario("pend-fecha", "Fecha de seguimiento", entrada("", { type: "date" })),
-      el("div", { clase: "acciones" }, el("button", { type: "submit", clase: "secundario", texto: "Dejar pendiente" }))));
   }
   const historial = (exp.datos.historial || []).slice().reverse();
   partes.push(el("h4", { texto: "Historial" }));
@@ -4198,12 +4204,116 @@ async function enviarEstado(ruta, cuerpo, mensaje) {
   if (!actualizado) return;
   expEstado.exp = actualizado;
   pintarEncabezadoAsistente();
-  mostrarPaso(expEstado.paso);
+  if (expEstado.solapa === "anotaciones") mostrarSolapa("anotaciones");  // «Dejar pendiente» / «Reanudar» viven ahí
+  else mostrarPaso(expEstado.paso);
   mostrarAviso(mensaje, "exito");
 }
 
 function cambiarEstado(destino) {
   return enviarEstado("/estado", { estado: destino }, "Expediente en " + (ESTADOS_TEXTO[destino] || destino) + ".");
+}
+
+/** «!» rosa que late suave: hay anotaciones importantes sin resolver. */
+function signoAtencion(cantidad, claseExtra) {
+  const texto = cantidad === 1 ? "1 anotación importante" : cantidad + " anotaciones importantes";
+  return el("span", { clase: "atencion-signo" + (claseExtra ? " " + claseExtra : ""), role: "img", "aria-label": texto, title: texto, texto: "!" });
+}
+
+/** Solapa Anotaciones: pendientes y recordatorios del expediente (las importantes marcan el expediente con «!»), y
+ * «Dejar pendiente» con motivo y fecha de seguimiento. */
+async function panelAnotaciones(contenedor) {
+  const exp = expEstado.exp;
+  cargando(contenedor);
+  const lista = await api("GET", "/api/expedientes/" + exp.id + "/anotaciones");
+  if (!lista) { vaciar(contenedor); return; }
+  const refrescar = async (mensaje) => {
+    const nuevo = await api("GET", "/api/expedientes/" + exp.id);
+    if (nuevo) { expEstado.exp = nuevo; pintarEncabezadoAsistente(); }
+    await panelAnotaciones(contenedor);
+    if (mensaje) mostrarAviso(mensaje, "exito");
+  };
+  const texto = el("textarea", { id: "anot-texto", rows: "3", clase: "texto-normal", placeholder: "Algo para no olvidar: un pendiente, un dato, un reclamo…" });
+  const importante = el("input", { type: "checkbox", id: "anot-importante" });
+  const alta = el("form", { clase: "formulario componer-comunicacion", novalidate: true, onsubmit: async (e) => {
+    e.preventDefault();
+    limpiarAvisos();
+    if (!texto.value.trim()) { mostrarAviso("Escribí la anotación.", "error"); texto.focus(); return; }
+    if (await api("POST", "/api/expedientes/" + exp.id + "/anotaciones", { texto: texto.value.trim(), importante: importante.checked })) {
+      await refrescar("Anotación guardada.");
+    }
+  } },
+  el("div", { clase: "campo campo-ancho" }, el("label", { for: "anot-texto", texto: "Nueva anotación" }), texto),
+  el("div", { clase: "acciones" },
+    el("div", { clase: "campo campo-casilla" }, importante,
+      el("label", { for: "anot-importante" }, "Importante ", el("span", { clase: "atencion-signo quieto", "aria-hidden": "true", texto: "!" }),
+        " (marca el expediente hasta resolverla)")),
+    el("button", { type: "submit", texto: "Agregar anotación" })));
+  const items = lista.map((a) => itemAnotacion(a, refrescar));
+  vaciar(contenedor,
+    el("div", { clase: "panel" },
+      el("div", { clase: "panel-titulo" }, el("h3", { texto: "Anotaciones" }),
+        exp.anotaciones_importantes ? signoAtencion(exp.anotaciones_importantes) : null),
+      alta,
+      items.length ? el("ul", { clase: "anotaciones" }, ...items) : el("p", { clase: "texto-suave", texto: "Todavía no hay anotaciones." })),
+    panelPendiente(exp));
+}
+
+function itemAnotacion(a, refrescar) {
+  const zona = el("div", {});
+  const guardar = async (cambios, mensaje) => {
+    limpiarAvisos();
+    if (await api("PUT", "/api/anotaciones/" + a.id, { version: a.version, cambios })) await refrescar(mensaje);
+  };
+  const resuelta = el("input", { type: "checkbox", id: "anot-res-" + a.id, checked: a.estado === "RESUELTA", disabled: a.estado === "ANULADA",
+    onchange: (e) => guardar({ resuelta: e.target.checked }, e.target.checked ? "Anotación resuelta." : "Anotación reabierta.") });
+  const acciones = a.estado === "ANULADA" ? [] : [
+    botonLapiz("Editar la anotación", () => {
+      if (zona.firstChild) { vaciar(zona); return; }
+      const texto = el("textarea", { id: "anot-ed-" + a.id, rows: "3", clase: "texto-normal" }, a.texto);
+      const imp = el("input", { type: "checkbox", id: "anot-ed-imp-" + a.id, checked: Boolean(a.importante) });
+      zona.append(el("form", { clase: "formulario", novalidate: true, onsubmit: (e) => {
+        e.preventDefault();
+        if (!texto.value.trim()) { limpiarAvisos(); mostrarAviso("Escribí la anotación.", "error"); return; }
+        guardar({ texto: texto.value.trim(), importante: imp.checked }, "Anotación guardada.");
+      } },
+      el("div", { clase: "campo campo-ancho" }, el("label", { for: "anot-ed-" + a.id, texto: "Texto" }), texto),
+      el("div", { clase: "acciones" }, el("div", { clase: "campo campo-casilla" }, imp, el("label", { for: "anot-ed-imp-" + a.id, texto: "Importante" })),
+        el("button", { type: "submit", texto: "Guardar" }),
+        el("button", { type: "button", clase: "secundario", texto: "Cancelar", onclick: () => vaciar(zona) }))));
+    }),
+    el("button", { type: "button", clase: "secundario boton-chico", texto: "Anular…", onclick: async () => {
+      if (!window.confirm("¿Anular esta anotación? Queda tachada en la lista (no se borra).")) return;
+      limpiarAvisos();
+      if (await api("POST", "/api/anotaciones/" + a.id + "/anular", { version: a.version })) await refrescar("Anotación anulada.");
+    } })];
+  const meta = [formatoFechaHora(a.creado), a.usuario ? "anotó " + a.usuario : "",
+    a.estado === "RESUELTA" ? "resuelta el " + fechaCorta(a.fecha_resuelta) : "", a.estado === "ANULADA" ? "anulada" : ""];
+  return el("li", { clase: "anotacion" + (a.importante && a.estado === "ABIERTA" ? " importante" : "") + " anotacion-" + a.estado.toLowerCase() },
+    el("div", { clase: "anotacion-cabecera" },
+      el("div", { clase: "campo campo-casilla" }, resuelta, el("label", { for: "anot-res-" + a.id, clase: "texto-suave", texto: "Resuelta" })),
+      a.importante && a.estado === "ABIERTA" ? signoAtencion(1) : null,
+      el("span", { clase: "comunicacion-acciones" }, ...acciones)),
+    el("p", { clase: "anotacion-texto", texto: a.texto }),
+    el("p", { clase: "comunicacion-meta", texto: meta.filter(Boolean).join(" · ") }),
+    zona);
+}
+
+/** «Dejar pendiente» (motivo + fecha de seguimiento) o, si ya está pendiente, «Reanudar». */
+function panelPendiente(exp) {
+  if (exp.estado === "PENDIENTE") {
+    return el("div", { clase: "panel" }, el("h3", { texto: "Expediente pendiente" }),
+      el("div", { clase: "mensaje mensaje-aviso" },
+        el("p", { texto: "Motivo: " + exp.motivo_pendiente + " · seguimiento " + (exp.fecha_seguimiento ? fechaCorta(exp.fecha_seguimiento) : "") })),
+      el("div", { clase: "acciones" }, el("button", { type: "button", texto: "Reanudar", onclick: reanudar })));
+  }
+  if (ESTADOS_FINALES.includes(exp.estado)) return null;
+  return el("form", { clase: "formulario panel", novalidate: true, onsubmit: marcarPendiente },
+    el("h3", { texto: "Dejar pendiente" }),
+    el("p", { clase: "texto-suave", texto: "El expediente queda en espera con un motivo y una fecha para retomarlo." }),
+    el("div", { clase: "grilla-comunicacion" },
+      campoFormulario("pend-motivo", "Motivo", entrada("")),
+      campoFormulario("pend-fecha", "Fecha de seguimiento", entrada("", { type: "date" }))),
+    el("div", { clase: "acciones" }, el("button", { type: "submit", clase: "secundario", texto: "Dejar pendiente" })));
 }
 
 function marcarPendiente(evento) {

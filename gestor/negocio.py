@@ -1026,6 +1026,10 @@ def obtener_expediente(con, id_expediente):
     fila["disponible_por_renglon"] = {str(pos): _cantidad_texto(c) for pos, c in disponible_por_renglon(con, fila).items()}
     fila["comunicaciones_pendientes"] = con.execute(
         "SELECT COUNT(*) FROM comunicacion WHERE expediente_id = ? AND estado = 'PENDIENTE'", (fila["id"],)).fetchone()[0]
+    abiertas, importantes = con.execute(
+        "SELECT COUNT(*), COALESCE(SUM(importante), 0) FROM anotacion WHERE expediente_id = ? AND estado = 'ABIERTA'",
+        (fila["id"],)).fetchone()
+    fila["anotaciones_abiertas"], fila["anotaciones_importantes"] = abiertas, importantes
     return fila
 
 
@@ -1415,6 +1419,8 @@ def listar_expedientes(con, estado=None, tipo=None, periodo=None, sap=None, entr
     sql += " ORDER BY e.periodo DESC, e.id DESC"
     pendientes = dict(con.execute("SELECT expediente_id, COUNT(*) FROM comunicacion WHERE estado = 'PENDIENTE' "
                                   "AND expediente_id IS NOT NULL GROUP BY expediente_id").fetchall())
+    importantes = dict(con.execute("SELECT expediente_id, COUNT(*) FROM anotacion WHERE estado = 'ABIERTA' AND importante = 1 "
+                                   "GROUP BY expediente_id").fetchall())
     filas = []
     for fila in con.execute(sql, parametros):
         dic = dict(fila)
@@ -1427,6 +1433,7 @@ def listar_expedientes(con, estado=None, tipo=None, periodo=None, sap=None, entr
         centavos = (datos.get("factura") or {}).get("centavos")
         dic["importe_centavos"] = centavos if isinstance(centavos, int) and not isinstance(centavos, bool) else None
         dic["comunicaciones_pendientes"] = pendientes.get(dic["id"], 0)
+        dic["anotaciones_importantes"] = importantes.get(dic["id"], 0)
         del dic["datos"]
         filas.append(dic)
     return filas
@@ -3898,6 +3905,86 @@ def _alertas_comunicaciones(con, hoy):
             oc=c["expediente_oc"], expediente_id=c["expediente_id"], fecha=c["fecha"]))
         alertas[-1]["comunicacion_id"] = c["id"]
     return alertas
+
+
+# --- Anotaciones del expediente (pendientes y recordatorios internos) -------------------------
+
+MAX_ANOTACION = 2000
+
+
+def _leer_anotacion(con, id_anotacion):
+    fila = db.leer_fila(con, "anotacion", {"id": _entero(id_anotacion, "anotación")})
+    if fila is None:
+        raise NoEncontrado("No existe la anotación %s." % id_anotacion)
+    return fila
+
+
+def _texto_anotacion(valor):
+    texto = _texto(valor, "anotación")
+    if not texto:
+        raise ErrorValidacion("Escribí la anotación.")
+    if len(texto) > MAX_ANOTACION:
+        raise ErrorValidacion("La anotación es muy larga (hasta %d caracteres)." % MAX_ANOTACION)
+    return texto
+
+
+def listar_anotaciones(con, expediente_id):
+    """Anotaciones del expediente: abiertas primero (las importantes arriba), después resueltas y anuladas."""
+    _leer_expediente(con, expediente_id)
+    orden = {"ABIERTA": 0, "RESUELTA": 1, "ANULADA": 2}
+    filas = [dict(f) for f in con.execute("SELECT * FROM anotacion WHERE expediente_id = ?", (int(expediente_id),))]
+    filas.sort(key=lambda a: (orden[a["estado"]], -a["importante"], a["creado"]), reverse=False)
+    return filas
+
+
+def crear_anotacion(con, expediente_id, datos):
+    if not isinstance(datos, dict):
+        raise ErrorValidacion("Faltan los datos de la anotación.")
+    texto = _texto_anotacion(datos.get("texto"))
+    with db.transaccion(con):
+        expediente = _leer_expediente(con, expediente_id)
+        nuevo = db.insertar(con, "anotacion", {
+            "expediente_id": expediente["id"], "texto": texto, "importante": 1 if datos.get("importante") else 0,
+            "estado": "ABIERTA", "usuario": getpass.getuser(), "creado": db.ahora_utc()})
+    return _leer_anotacion(con, nuevo)
+
+
+def editar_anotacion(con, id_anotacion, version, cambios):
+    """Cambia el texto, si es importante, o la marca resuelta (`resuelta`: true) o la reabre (false)."""
+    version = _version(version)
+    if not isinstance(cambios, dict) or not cambios:
+        raise ErrorValidacion("No hay cambios para guardar.")
+    with db.transaccion(con):
+        actual = _leer_anotacion(con, id_anotacion)
+        if actual["estado"] == "ANULADA":
+            raise ErrorNegocio("Una anotación anulada no se edita.")
+        nuevos = {}
+        if "texto" in cambios:
+            nuevos["texto"] = _texto_anotacion(cambios["texto"])
+        if "importante" in cambios:
+            nuevos["importante"] = 1 if cambios["importante"] else 0
+        if "resuelta" in cambios:
+            if cambios["resuelta"]:
+                nuevos.update(estado="RESUELTA", fecha_resuelta=actual["fecha_resuelta"] or db.ahora_utc()[:10])
+            else:
+                nuevos.update(estado="ABIERTA", fecha_resuelta=None)
+        nuevos = {c: v for c, v in nuevos.items() if actual.get(c) != v}
+        if nuevos:
+            db.actualizar_con_version(con, "anotacion", {"id": actual["id"]}, version, nuevos)
+        elif actual["version"] != version:
+            raise db.ConflictoVersion()
+    return _leer_anotacion(con, id_anotacion)
+
+
+def anular_anotacion(con, id_anotacion, version):
+    """No se borra: queda ANULADA (tachada) y deja de contar."""
+    version = _version(version)
+    with db.transaccion(con):
+        actual = _leer_anotacion(con, id_anotacion)
+        if actual["estado"] == "ANULADA":
+            raise ErrorNegocio("La anotación ya está anulada.")
+        db.actualizar_con_version(con, "anotacion", {"id": actual["id"]}, version, {"estado": "ANULADA"}, accion="ANULACION")
+    return _leer_anotacion(con, id_anotacion)
 
 
 def _leer_contacto(con, id_contacto):
