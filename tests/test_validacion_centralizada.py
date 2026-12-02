@@ -100,3 +100,77 @@ class PruebaValidacionCentralizada(ayudas.CasoConServidor):
             {"pos": 1, "descripcion": "X", "cantidad": "1", "unidad": "UN", "precio_centavos": 1}]), centralizada=0))
         with self.assertRaises(negocio.ErrorNegocio):
             negocio.guardar_por_efector(self.con, "4500000103", 1, comun["renglones"][0]["version"], {"HBI": "1"})
+
+
+class PruebaCentralizadaNoEsComun(ayudas.CasoConServidor):
+    """Una OC centralizada no lleva expediente de pago: lo que se crea (o lo ya creado como común) es una validación."""
+
+    def setUp(self):
+        super().setUp()
+        self.con = db.conectar(self.entorno.ruta_base)
+        self.addCleanup(self.con.close)
+        datos = _oc("4500000201", [{"pos": 1, "descripcion": "BIDONES", "cantidad": "20", "unidad": "UN", "precio_centavos": 1}])
+        datos["doc_requerida_central"] = ["Remito", "Planilla de entregas"]
+        negocio.crear_oc_manual(self.con, datos)
+
+    def test_nuevo_comun_de_oc_centralizada_es_validacion(self):
+        exp = negocio.crear_expediente(self.con, {"tipo": "COMUN", "oc": "4500000201", "periodo": "2026-03"})
+        self.assertEqual(exp["tipo"], "CENTRALIZADA")
+
+    def test_convertir_un_comun_ya_creado(self):
+        # Como quedaron los creados antes del arreglo: tipo COMUN de una OC centralizada.
+        with db.transaccion(self.con):
+            nuevo = db.insertar(self.con, "expediente", {
+                "tipo": "COMUN", "efector": "HBI", "oc": "4500000201", "sap": "900002", "estado": "BORRADOR",
+                "datos": '{"historial": []}', "factura": "", "creado": "2026-12-01", "actualizado": "2026-12-01",
+                "usuario": "x", "periodo": "2026-03"})
+        exp = negocio.obtener_expediente(self.con, nuevo)
+        self.assertTrue(exp["oc_centralizada"])
+        resp = self.servidor.post("/api/expedientes/%d/a-centralizada" % nuevo, {"version": exp["version"]})
+        self.assertEqual(resp.estado, 200, resp.texto())
+        exp = resp.json()["datos"]
+        self.assertEqual((exp["tipo"], exp["periodo_desde"], exp["periodo_hasta"]), ("CENTRALIZADA", "2026-03-01", "2026-03-31"))
+
+    def test_documentacion_reunida(self):
+        exp = negocio.crear_expediente(self.con, {"tipo": "CENTRALIZADA", "oc": "4500000201", "efector": "HBI", "periodo": "2026-03"})
+        resp = self.servidor.put("/api/expedientes/%d/centralizada" % exp["id"], {"version": exp["version"], "centralizada": {
+            "numero_cv": "", "numero_nota": "", "fecha_envio": None,
+            "documentos": {"Remito": True, "Planilla de entregas": False}}})
+        self.assertEqual(resp.estado, 200, resp.texto())
+        exp = resp.json()["datos"]
+        self.assertEqual(exp["datos"]["centralizada"]["documentos"], {"Remito": True, "Planilla de entregas": False})
+        # Guardar el IF sin mandar la documentación no la pierde.
+        exp = self.servidor.put("/api/expedientes/%d/centralizada" % exp["id"], {"version": exp["version"], "centralizada": {
+            "numero_cv": "IF-2026-12345678-INSSJP-GESP#INSSJP", "numero_nota": "", "fecha_envio": None}}).json()["datos"]
+        self.assertEqual(exp["datos"]["centralizada"]["documentos"]["Remito"], True)
+
+
+class PruebaConvertirTodas(ayudas.CasoConServidor):
+    """Los comunes de OC centralizadas se listan, salen en Inicio y se pasan todos juntos a validación."""
+
+    def setUp(self):
+        super().setUp()
+        self.con = db.conectar(self.entorno.ruta_base)
+        self.addCleanup(self.con.close)
+        datos = _oc("4500000301", [{"pos": 1, "descripcion": "X", "cantidad": "1", "unidad": "UN", "precio_centavos": 1}])
+        datos["centralizada"] = 0  # no marcada: es centralizada por el centro 0010 del renglón
+        negocio.crear_oc_manual(self.con, datos)
+        with db.transaccion(self.con):
+            self.con.execute("UPDATE renglon SET crudo = ? WHERE oc = '4500000301'", ('{"Centro": "0010"}',))
+            self.ids = [db.insertar(self.con, "expediente", {
+                "tipo": "COMUN", "efector": "HBI", "oc": "4500000301", "sap": "900002", "estado": "BORRADOR",
+                "datos": '{"historial": []}', "factura": "", "creado": "2026-12-01", "actualizado": "2026-12-01",
+                "usuario": "x", "periodo": periodo}) for periodo in ("2026-03", "2026-04")]
+
+    def test_listar_alertar_y_convertir(self):
+        lista = self.servidor.get("/api/centralizadas/comunes").json()["datos"]
+        self.assertEqual(sorted(x["id"] for x in lista), self.ids)
+        alertas = [a for a in negocio.alertas(self.con) if a["tipo"] == "comunes_de_centralizadas"]
+        self.assertEqual(len(alertas), 1)
+        resp = self.servidor.post("/api/centralizadas/comunes/convertir", {})
+        self.assertEqual(resp.estado, 200, resp.texto())
+        self.assertEqual(resp.json()["datos"]["convertidos"], 2)
+        tipos = {r[0] for r in self.con.execute("SELECT tipo FROM expediente")}
+        self.assertEqual(tipos, {"CENTRALIZADA"})
+        self.assertEqual(db.leer_fila(self.con, "oc", {"numero": "4500000301"})["centralizada"], 1)
+        self.assertEqual(self.servidor.get("/api/centralizadas/comunes").json()["datos"], [])

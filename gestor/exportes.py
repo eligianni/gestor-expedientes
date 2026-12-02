@@ -288,12 +288,34 @@ def filas_factura_sap(con, entrega_id):
     return filas
 
 
+ENCABEZADOS_ENTREGA = ("OC", "PROVEEDOR (SAP)", "RAZON SOCIAL", "REMITO", "PERIODO", "FACTURA", "CODIGO DE TRAMITE (SII)",
+                       "EXPEDIENTE", "FECHA DE ENVIO")
+
+
+def filas_entrega(con, entrega):
+    """Una fila por expediente de la entrega: OC, proveedor, remitos, período, factura, trámite del SII, EX y envío."""
+    envio = util.ddmmaaaa(util.fecha_desde_texto(entrega["fecha_envio"])) if entrega.get("fecha_envio") else ""
+    filas = []
+    for resumen in entrega["expedientes"]:
+        exp = negocio.obtener_expediente(con, resumen["id"])
+        datos = exp["datos"]
+        remitos = [r["numero"] for r in datos.get("remitos") or [] if isinstance(r, dict) and not r.get("es_equipo_comodato")]
+        filas.append([exp.get("oc") or "", exp.get("sap") or "", exp.get("razon_social") or "", SEPARADOR_LISTA.join(remitos),
+                      _periodo_mm_aa(exp.get("periodo")), exp.get("factura") or "", (datos.get("sii") or {}).get("cod_tramite") or "",
+                      (datos.get("gde") or {}).get("expediente") or "", envio])
+    return filas
+
+
 def hojas_extra_entrega(con, parametros):
-    """La entrega en Excel lleva, en otra solapa, los datos de cada factura para SAP."""
+    """La entrega en Excel: antes de la NUMERACIÓN (IF), la hoja «Entrega» con sus datos; después, los datos para SAP."""
     entrega = negocio.obtener_entrega(con, parametros.get("id"))
-    titulo = "Factura SAP — Entrega %s %d" % (entrega["efector"], entrega["numero"])
-    return [("Factura SAP", xlsx_escritor.titulo_con_fecha(titulo), list(ENCABEZADOS_FACTURA_SAP),
-             filas_factura_sap(con, entrega["id"]), ("IMPORTE",))]
+    nombre = "Entrega %s %d" % (entrega["efector"], entrega["numero"])
+    titulo = nombre if entrega["nombre"] in ("", "Entrega %d" % entrega["numero"]) else nombre + " — " + entrega["nombre"]
+    antes = [("Entrega", xlsx_escritor.titulo_con_fecha(titulo), list(ENCABEZADOS_ENTREGA),
+              filas_entrega(con, entrega), ())]
+    despues = [("Factura SAP", xlsx_escritor.titulo_con_fecha("Factura SAP — " + nombre), list(ENCABEZADOS_FACTURA_SAP),
+                filas_factura_sap(con, entrega["id"]), ("IMPORTE",))]
+    return antes, despues
 
 
 # Exportes que en Excel llevan más solapas (solo xlsx; CSV e imprimir siguen con la primera).
@@ -397,7 +419,8 @@ def generar(con, nombre, formato, parametros):
         hoja = "IF" if nombre in HOJAS_EXTRA_XLSX else nombre.replace("-", " ").capitalize()
         hojas = [(hoja, titulo, encabezados, filas, moneda)]
         if nombre in HOJAS_EXTRA_XLSX:
-            hojas += HOJAS_EXTRA_XLSX[nombre](con, parametros or {})
+            antes, despues = HOJAS_EXTRA_XLSX[nombre](con, parametros or {})
+            hojas = antes + hojas + despues
         return xlsx_escritor.contenido_xlsx_hojas(hojas), xlsx_escritor.TIPO_XLSX, archivo, False
     if formato == "csv":
         return a_csv(encabezados, filas_como_texto(encabezados, filas, moneda)), "text/csv; charset=utf-8", archivo, False

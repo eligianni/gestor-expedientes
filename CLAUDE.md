@@ -233,6 +233,17 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   «pendiente» hasta `dias_gracia` (10) días después de terminar. El SEGUIMIENTO_CENTRALIZADAS en Excel se carga desde la
   pantalla («NOTAS ENVIADAS» y «ENTREGAS ÚNICAS», HUR = CASPH): `migracion.planificar_centralizadas` / `migrar_centralizadas`
   (`/api/importar/centralizadas/{vista-previa,confirmar}`), idempotente por OC + efector + mes; marca las OC como centralizadas.
+  Una OC centralizada (`negocio.oc_es_centralizada`: marcada, o con algún renglón del centro 0010) nunca lleva expediente
+  común: `crear_expediente` con tipo COMUN crea la validación CENTRALIZADA, y un común ya creado muestra el aviso
+  «Pasar a validación centralizada» (`obtener_expediente.oc_centralizada`, `POST .../a-centralizada` →
+  `convertir_a_centralizada`, solo BORRADOR/CONTROLADO sin factura). El asistente tiene 5 pasos: OC y período →
+  remitos y CV → CV firmado → documentación respaldatoria (`pintarPasoDocumentacionCentral`: la lista sale de
+  `oc.doc_requerida_central`, editable en la OC; lo reunido en `datos.centralizada.documentos`, solo si hay algo
+  marcado) → Nota a Central.
+  Todos los comunes de OC centralizadas se ven en Centralizadas (`GET /api/centralizadas/comunes` →
+  `negocio.comunes_de_centralizadas`; aviso en Inicio `comunes_de_centralizadas`) y se pasan juntos
+  (`POST .../comunes/convertir`; los que tienen factura o están avanzados quedan para anular). Al convertir, la OC queda
+  con `centralizada = 1` (así aparece en el tablero).
 - Entregas: clic en la fila abre la tramitación de la entrega (pantalla, no ventana: `abrirEntrega` en `#entrega-detalle`,
   `GET /api/entregas/<id>/tramitacion` → `negocio.tramitacion_entrega`) con dos solapas: «Expedientes» (IF por fila con
   el lápiz → `editorIf`, acción `gde_fila` de `negocio.tramitar`, que con la autorización pasa a FIRMADO; casilla de pase
@@ -242,8 +253,10 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   nombre viejo). Una entrega abierta y vacía se anula (`POST .../anular`, motivo en `observaciones` con «ANULADA: »;
   no se borra). El pase (también desde el asistente) pide todos los IF (`negocio.IF_DEL_PASE`).
   La tabla de IF muestra los números completos en dos renglones (`ifCorto`) y, en CV y autorización sin número, «A la
-  firma» si ya se mandaron a firmar (`celdaFirma`). El Excel de la entrega (`/api/exportes/entrega.xlsx`) lleva dos
-  solapas: «IF» (NUMERACIÓN) y «Factura SAP» (`exportes.HOJAS_EXTRA_XLSX`, `filas_factura_sap`); el escritor arma
+  firma» si ya se mandaron a firmar (`celdaFirma`). El Excel de la entrega (`/api/exportes/entrega.xlsx`, el botón de
+  arriba de la entrega; reemplazó al CSV de NUMERACIÓN) lleva tres solapas: «Entrega» (OC, proveedor, razón social,
+  remitos, período, factura, código de trámite del SII, EX y fecha de envío; `filas_entrega`), «IF» (NUMERACIÓN) y
+  «Factura SAP» (`exportes.HOJAS_EXTRA_XLSX` devuelve las hojas de antes y de después, `filas_factura_sap`); el escritor arma
   varias solapas con `xlsx_escritor.contenido_xlsx_hojas`.
 - Expediente COMÚN = trámite en el orden real (`PASOS_TRAMITE` en `app.js`, contenedores 1, 2, 8, 9, 3, 10–14): OC y
   período → remitos → CV (en firma + N° GDE) → ingreso en SAP (MIGO por remito / ML81N con el período validado y centro
@@ -288,6 +301,10 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   `app.js`: `pintarEncabezadoAsistente` (tarjetas, detalles, solapas Trámite/Comunicaciones/Historial con
   `mostrarSolapa`), `panelComunicaciones` (también en Proveedores, Comunicaciones e Inicio), `VISTAS_EXPEDIENTES`,
   `actualizarContadores` (`apiSilenciosa`: `api()` sin avisos) y `buscarGlobal` (N° de expediente, OC 45…, o proveedor).
+- OC cerrada (`negocio.oc_cerrada`): cerrada en SAP, o todos sus renglones con cantidad consumidos (saldo 0; en
+  centralizadas, por efector). No reclama meses sin validar (calendario y tablero pasan esos meses a «fuera»), no avisa
+  que vence ni que se agota, y se marca «Cerrada · consumida» en la lista y la ficha de la OC, el calendario y el tablero
+  (`cerrada` en `listar_oc`, `ficha_oc`, `calendario` y `tablero_centralizadas`).
 - Los expedientes no se borran: «Anular expediente» (arriba del asistente, `abrirDialogoAnular`) pide un motivo y llama a
   `POST /api/expedientes/<id>/anular`; queda ANULADO y deja de contar para consumo y controles.
 - Consumo a mano: meses ya facturados sin remitos → `datos.consumo_manual` del expediente

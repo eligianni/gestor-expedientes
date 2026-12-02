@@ -739,6 +739,18 @@ def expediente_carpeta_abrir(h, m, cuerpo):
     return 200, _ok({"carpeta": ruta})
 
 
+def centralizadas_comunes(h, m, cuerpo):
+    return 200, _ok(negocio.comunes_de_centralizadas(h.conexion(), _efector_filtro(_consulta(h).get("efector"))))
+
+
+def centralizadas_comunes_convertir(h, m, cuerpo):
+    return 200, _ok(negocio.convertir_comunes_de_centralizadas(h.conexion(), _efector_filtro(_consulta(h).get("efector"))))
+
+
+def expediente_a_centralizada(h, m, cuerpo):
+    return 200, _ok(negocio.convertir_a_centralizada(h.conexion(), m.group("id"), leer_json(h, cuerpo).get("version")))
+
+
 def expediente_tramite_textos(h, m, cuerpo):
     return 200, _ok(negocio.textos_del_tramite(h.conexion(), m.group("id")))
 
@@ -889,6 +901,9 @@ RUTAS = [
     ("PUT", re.compile(r"/api/expedientes/(?P<id>\d+)/gde"), expediente_gde),
     ("POST", re.compile(r"/api/expedientes/(?P<id>\d+)/tramite"), expediente_tramite),
     ("GET", re.compile(r"/api/expedientes/(?P<id>\d+)/tramite"), expediente_tramite_textos),
+    ("POST", re.compile(r"/api/expedientes/(?P<id>\d+)/a-centralizada"), expediente_a_centralizada),
+    ("GET", re.compile(r"/api/centralizadas/comunes"), centralizadas_comunes),
+    ("POST", re.compile(r"/api/centralizadas/comunes/convertir"), centralizadas_comunes_convertir),
     ("PUT", re.compile(r"/api/expedientes/(?P<id>\d+)/carpeta"), expediente_carpeta),
     ("POST", re.compile(r"/api/expedientes/(?P<id>\d+)/carpeta/abrir"), expediente_carpeta_abrir),
     ("GET", re.compile(r"/api/expedientes/(?P<id>\d+)/carpeta/pdfs"), expediente_carpeta_pdfs),

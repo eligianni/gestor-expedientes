@@ -247,6 +247,7 @@ def listar_oc(con, efector=None, texto="", incluir_excluidas=False):
     for f in filas:
         f["renglones_otro_centro"] = otros.get(f["numero"], 0)
         f["pdf_cargado"] = f["numero"] in con_pdf
+        f["cerrada"] = oc_cerrada(con, f)
     buscado = util.normalizar_texto(texto or "")
     if buscado:
         filas = [
@@ -314,6 +315,7 @@ def ficha_oc(con, numero):
         )
     ]
     oc["efectores"] = efectores_de_oc(con, oc)
+    oc["cerrada"] = oc_cerrada(con, oc)
     return {"oc": oc, "proveedor": proveedor, "renglones": renglones, "expedientes": expedientes,
             "pdf_oc": ultimo_pdf_oc(con, oc["numero"])}
 
@@ -1017,6 +1019,8 @@ def obtener_expediente(con, id_expediente):
         fila["periodo_desactualizado"] = (util.iso(limites.desde), util.iso(limites.hasta)) != (
             fila.get("periodo_desde"), fila.get("periodo_hasta"))
         fila["periodo_mes_calendario"] = _dia_inicio(con, fila) == 1
+    fila["oc_centralizada"] = bool(fila["tipo"] == "COMUN" and fila.get("oc")
+                                   and oc_es_centralizada(con, db.leer_fila(con, "oc", {"numero": fila["oc"]})))
     fila["etapas"] = etapas_del_expediente(fila)
     fila["instancia"] = instancia_del_expediente(fila)
     fila["comunicaciones_pendientes"] = con.execute(
@@ -1039,6 +1043,8 @@ def crear_expediente(con, datos):
     efector = datos.get("efector")
     if numero_oc:
         oc = _leer_oc(con, numero_oc)
+        if tipo == "COMUN" and oc_es_centralizada(con, oc):
+            tipo = "CENTRALIZADA"  # una OC de Nivel Central no lleva expediente de pago: se valida
         if efector is None:
             efector = oc["efector"]
         elif efector != oc["efector"] and not (tipo == "CENTRALIZADA" and oc.get("centralizada")):
@@ -1539,6 +1545,19 @@ def _consumo(con, oc, efector=None):
             "por_periodo": {p: _cantidad_texto(c) for p, c in sorted(por_periodo.items())},
         })
     return filas
+
+
+def oc_cerrada(con, oc, efector=None):
+    """La OC terminó: cerrada en SAP, o todos sus renglones con cantidad consumidos (saldo 0). Con `efector` (centralizada),
+    lo de ese efector. Una OC cerrada no reclama meses sin validar ni avisa que vence o se agota."""
+    if oc.get("cerrada_sap"):
+        return True
+    filas = [f for f in _consumo(con, oc, efector) if _cantidad(f["cantidad_oc"]) > 0]
+    return bool(filas) and all(f["agotado"] for f in filas)
+
+
+# Estados de un mes sin validación que dejan de reclamarse cuando la OC está cerrada.
+_ESTADOS_QUE_RECLAMAN = ("atrasado", "pendiente_en_plazo", "pendiente", "sin_iniciar")
 
 
 def consumo_por_renglon(con, oc):
@@ -2602,10 +2621,15 @@ def calendario(con, anio, efector=None, tipo=None, sap=None, hoy=None):
         ]
         if all(c["estado"] == "fuera" for c in celdas):
             continue
+        cerrada = oc_cerrada(con, oc)
+        if cerrada:  # consumida: los meses sin validar ya no hacen falta
+            for c in celdas:
+                if c["estado"] in _ESTADOS_QUE_RECLAMAN:
+                    c.update(estado="fuera", letra=ESTADOS_CALENDARIO["fuera"])
         filas.append({
             "oc": oc["numero"], "efector": oc["efector"], "sap": oc["sap"], "razon_social": oc["razon_social"],
             "objeto": oc["objeto"], "tipo": oc["tipo"], "vig_desde": oc["vig_desde"], "vig_hasta": fin,
-            "vence_pronto": 0 <= (vig_fin - hoy).days <= dias_aviso,
+            "vence_pronto": not cerrada and 0 <= (vig_fin - hoy).days <= dias_aviso, "cerrada": cerrada,
             "celdas": celdas,
         })
     return {"anio": anio, "hoy": util.iso(hoy), "estados": ESTADOS_CALENDARIO, "filas": filas}
@@ -2679,6 +2703,8 @@ def _alertas_calendario(con, hoy):
 def _alertas_oc(con, hoy):
     alertas = []
     for oc in _oc_activas(con, hoy):
+        if oc_cerrada(con, oc):
+            continue
         agotandose = [r for r in _consumo(con, oc) if r["por_agotarse"]]
         if agotandose:
             alertas.append(_alerta(
@@ -2751,6 +2777,12 @@ def alertas(con, hoy=None, integridad_ok=True):
     lista.extend(_alertas_oc(con, hoy))
     lista.extend(_alertas_expedientes(con, hoy))
     lista.extend(_alertas_comunicaciones(con, hoy))
+    comunes = comunes_de_centralizadas(con)
+    if comunes:
+        lista.append(_alerta("comunes_de_centralizadas", 2,
+                             "%d expediente%s de OC centralizadas %s como común: pasal%s a validación centralizada en Centralizadas."
+                             % (len(comunes), "" if len(comunes) == 1 else "s", "está" if len(comunes) == 1 else "están",
+                                "o" if len(comunes) == 1 else "os"), fecha=util.iso(hoy)))
     if 1 <= dia_habil_del_mes(hoy) <= 5:
         lista.append(_alerta("informe_correctivos", 2, MENSAJE_INFORME_CORRECTIVOS, fecha=util.iso(hoy)))
     lista.sort(key=lambda a: (a["urgencia"], a["tipo"] != "base_con_errores", a["fecha"], a["oc"] or "",
@@ -3025,7 +3057,75 @@ def pendientes(con, hoy=None):
 
 # --- Centralizadas (paso 27) --------------------------------------------------
 
-CLAVES_CENTRALIZADA = ("numero_cv", "numero_nota", "fecha_envio")
+CLAVES_CENTRALIZADA = ("numero_cv", "numero_nota", "fecha_envio", "documentos")
+
+
+def oc_es_centralizada(con, oc):
+    """La OC es una compra de Nivel Central: marcada como centralizada o con algún renglón del centro 0010."""
+    if oc is None:
+        return False
+    if oc.get("centralizada"):
+        return True
+    renglones = [dict(f) for f in con.execute("SELECT * FROM renglon WHERE oc = ?", (oc["numero"],))]
+    return any(centro_de_renglon(r) in CENTROS_CENTRALES for r in renglones)
+
+
+def convertir_a_centralizada(con, id_expediente, version):
+    """Un expediente común creado para una OC centralizada pasa a ser su validación (sin factura, SII ni autorización)."""
+    version = _version(version)
+    with db.transaccion(con):
+        actual = _leer_expediente(con, id_expediente)
+        _no_anulado(actual)
+        oc = db.leer_fila(con, "oc", {"numero": actual["oc"]}) if actual.get("oc") else None
+        if actual["tipo"] != "COMUN" or not oc_es_centralizada(con, oc):
+            raise ErrorNegocio("Solo un expediente común de una OC centralizada pasa a validación centralizada.")
+        if actual.get("factura") or actual["estado"] not in ("BORRADOR", "CONTROLADO"):
+            raise ErrorNegocio("El expediente ya tiene factura o está avanzado: anulalo y creá la validación desde Centralizadas.")
+        contenido = _datos_de(actual)
+        contenido["historial"].append(dict(_entrada_historial("A_CENTRALIZADA", "BORRADOR"), desde=actual["estado"]))
+        columnas = {"tipo": "CENTRALIZADA", "estado": "BORRADOR", "datos": contenido, "actualizado": db.ahora_utc()}
+        if actual.get("periodo"):
+            desde, hasta = limites_centralizada(oc, actual["periodo"])
+            columnas.update(periodo_desde=util.iso(desde), periodo_hasta=util.iso(hasta), periodo_manual=1)
+        db.actualizar_con_version(con, "expediente", {"id": actual["id"]}, version, columnas)
+        if not oc.get("centralizada"):
+            # Así la OC aparece en el tablero y en la lista de cada efector, y no se vuelve a crear como común.
+            db.actualizar_con_version(con, "oc", {"numero": oc["numero"]}, oc["version"], {"centralizada": 1})
+    return obtener_expediente(con, id_expediente)
+
+
+def comunes_de_centralizadas(con, efector=None):
+    """Expedientes comunes (no anulados) de OC centralizadas: deberían ser validaciones. `convertible` si no tienen factura."""
+    sql = ("SELECT e.id, e.efector, e.oc, e.periodo, e.estado, e.factura, e.version, p.razon_social FROM expediente e "
+           "LEFT JOIN proveedor p ON p.sap = e.sap WHERE e.tipo = 'COMUN' AND e.estado <> 'ANULADO' AND e.oc IS NOT NULL")
+    valores = []
+    if efector in EFECTORES:
+        sql += " AND e.efector = ?"
+        valores.append(efector)
+    cache = {}
+    resultado = []
+    for fila in con.execute(sql + " ORDER BY e.oc, e.periodo, e.id", valores).fetchall():
+        fila = dict(fila)
+        if fila["oc"] not in cache:
+            cache[fila["oc"]] = oc_es_centralizada(con, db.leer_fila(con, "oc", {"numero": fila["oc"]}))
+        if cache[fila["oc"]]:
+            fila["razon_social"] = fila["razon_social"] or ""
+            fila["convertible"] = not fila["factura"] and fila["estado"] in ("BORRADOR", "CONTROLADO")
+            resultado.append(fila)
+    return resultado
+
+
+def convertir_comunes_de_centralizadas(con, efector=None):
+    """Pasa a validación centralizada todos los convertibles (cada uno con su versión y su evento)."""
+    convertidos, pendientes = [], []
+    for fila in comunes_de_centralizadas(con, efector):
+        if not fila["convertible"]:
+            pendientes.append(fila["id"])
+            continue
+        actual = _leer_expediente(con, fila["id"])
+        convertir_a_centralizada(con, fila["id"], actual["version"])
+        convertidos.append(fila["id"])
+    return {"convertidos": len(convertidos), "ids": convertidos, "sin_convertir": pendientes}
 # Estados de una validación centralizada: en curso (remitos y CV), CV firmado (IF cargado), validado (nota enviada).
 ESTADOS_CENTRALIZADA = ("BORRADOR", "CONTROLADO", "EN_FIRMA", "FIRMADO", "ENVIADO")
 
@@ -3059,12 +3159,22 @@ def guardar_centralizada(con, id_expediente, version, centralizada):
         "numero_nota": _gde_valido(centralizada.get("numero_nota")),
         "fecha_envio": _fecha(centralizada.get("fecha_envio"), "de envío") or "",
     }
+    documentos = centralizada.get("documentos")
+    if documentos is not None:
+        if not isinstance(documentos, dict):
+            raise ErrorValidacion("La documentación reunida debe ser documento → sí/no.")
+        nuevos["documentos"] = {str(k).strip(): bool(v) for k, v in documentos.items() if str(k).strip()}
     with db.transaccion(con):
         actual = _leer_expediente(con, id_expediente)
         _no_anulado(actual)
         if actual["tipo"] != "CENTRALIZADA":
             raise ErrorNegocio("El expediente %d no es una centralizada." % actual["id"])
         contenido = _datos_de(actual)
+        anteriores = (contenido.get("centralizada") or {}).get("documentos")
+        if "documentos" not in nuevos and anteriores:  # guardar el IF o la nota no borra la documentación ya marcada
+            nuevos["documentos"] = anteriores
+        if not nuevos.get("documentos"):
+            nuevos.pop("documentos", None)
         contenido["centralizada"] = nuevos
         columnas = {"datos": contenido, "actualizado": db.ahora_utc()}
         # Circuito de la validación centralizada: IF del CV firmado → «CV firmado»; N° de nota y fecha de envío → «Validado».
@@ -3158,6 +3268,7 @@ def tablero_centralizadas(con, anio, efector=None, hoy=None):
             if efector in EFECTORES and ef != efector:
                 continue
             celdas = []
+            cerrada = oc_cerrada(con, oc, ef)
             for mes in range(1, 13):
                 periodo = "%04d-%02d" % (anio, mes)
                 exp = validaciones.get((oc["numero"], ef, periodo))
@@ -3176,11 +3287,13 @@ def tablero_centralizadas(con, anio, efector=None, hoy=None):
                     else:
                         estado = "atrasado"
                 central = (_datos_de(exp).get("centralizada") or {}) if exp else {}
+                if cerrada and estado in _ESTADOS_QUE_RECLAMAN:
+                    estado = "fuera"  # la parte del efector ya se consumió: no hace falta validar más meses
                 celdas.append({"periodo": periodo, "estado": estado, "expediente_id": exp["id"] if exp else None,
                                "numero_cv": central.get("numero_cv") or "", "numero_nota": central.get("numero_nota") or "",
                                "fecha_envio": central.get("fecha_envio") or ""})
             filas.append({"oc": oc["numero"], "efector": ef, "razon_social": oc.get("razon_social") or "",
-                          "objeto": oc.get("objeto") or "", "celdas": celdas})
+                          "objeto": oc.get("objeto") or "", "celdas": celdas, "cerrada": cerrada})
     return {"anio": anio, "filas": filas}
 
 

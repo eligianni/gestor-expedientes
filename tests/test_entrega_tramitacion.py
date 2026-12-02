@@ -132,7 +132,12 @@ class PruebaExcelDeLaEntrega(ayudas.CasoConServidor):
         resp = self.servidor.get("/api/exportes/entrega.xlsx?id=%d" % entrega["id"])
         self.assertEqual(resp.estado, 200)
         hojas = dict(xlsx.leer_hojas(resp.cuerpo))
-        self.assertEqual(list(hojas), ["IF", "Factura SAP"])
+        self.assertEqual(list(hojas), ["Entrega", "IF", "Factura SAP"])
+        cabecera, fila_entrega = hojas["Entrega"][1], hojas["Entrega"][2]
+        entrega_datos = dict(zip(cabecera, fila_entrega))
+        self.assertEqual((entrega_datos["OC"], entrega_datos["PROVEEDOR (SAP)"], entrega_datos["EXPEDIENTE"], entrega_datos["PERIODO"]),
+                         (exp["oc"], exp["sap"], EX, "08-26"))
+        self.assertEqual(entrega_datos["FACTURA"], "0003B00031812")
         encabezados, fila = hojas["Factura SAP"][1], hojas["Factura SAP"][2]
         datos = dict(zip(encabezados, fila))
         self.assertEqual((datos["EXPEDIENTE"], datos["N° DOCUMENTO SAP"], datos["ESTADO SAP"]), (EX, "5105600123", "Preliminar"))
