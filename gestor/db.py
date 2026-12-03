@@ -234,13 +234,39 @@ CREATE TABLE IF NOT EXISTS anotacion (
   version INTEGER NOT NULL DEFAULT 1
 );
 
+CREATE TABLE IF NOT EXISTS oc_area (
+  oc TEXT PRIMARY KEY REFERENCES oc (numero),
+  contactos TEXT NOT NULL DEFAULT '[]',
+  area_manual TEXT NOT NULL DEFAULT '',
+  version INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS correo_adjunto (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  message_id TEXT NOT NULL,
+  asunto TEXT NOT NULL DEFAULT '',
+  remitente TEXT NOT NULL DEFAULT '',
+  fecha_mail TEXT NOT NULL DEFAULT '',
+  archivo TEXT NOT NULL,
+  ruta TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  numero_oc TEXT NOT NULL DEFAULT '',
+  estado TEXT NOT NULL DEFAULT 'NUEVO' CHECK (estado IN ('NUEVO', 'PROCESADO', 'DESCARTADO', 'ILEGIBLE')),
+  detalle TEXT NOT NULL DEFAULT '',
+  usuario TEXT NOT NULL DEFAULT '',
+  creado TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE INDEX IF NOT EXISTS ix_correo_adjunto_sha ON correo_adjunto (sha256);
+CREATE INDEX IF NOT EXISTS ix_correo_adjunto_estado ON correo_adjunto (estado);
 CREATE INDEX IF NOT EXISTS ix_anotacion_expediente ON anotacion (expediente_id, estado);
 CREATE INDEX IF NOT EXISTS ix_actualizacion_comunicacion ON comunicacion_actualizacion (comunicacion_id);
 CREATE INDEX IF NOT EXISTS ix_comunicacion_expediente ON comunicacion (expediente_id);
 CREATE INDEX IF NOT EXISTS ix_comunicacion_estado ON comunicacion (estado, fecha);
 CREATE INDEX IF NOT EXISTS ix_contacto_sap ON contacto (sap);
 """
-TABLAS_SEGUIMIENTO = ("comunicacion", "contacto", "comunicacion_actualizacion", "anotacion")
+TABLAS_SEGUIMIENTO = ("comunicacion", "contacto", "comunicacion_actualizacion", "anotacion", "oc_area", "correo_adjunto")
 
 # Lista blanca de nombres dinámicos: se llena al inicializar con PRAGMA table_info.
 COLUMNAS = {}

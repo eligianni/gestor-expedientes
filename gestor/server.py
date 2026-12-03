@@ -13,10 +13,11 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 import urllib.request
 from urllib.parse import parse_qs, quote, urlsplit
 
-from gestor import (APP_ID, __version__, comprobantes, config, controles, db, docx_gen, exportes, factura_pdf, importar, migracion, negocio,
+from gestor import (APP_ID, __version__, comprobantes, config, controles, correo, db, docx_gen, exportes, factura_pdf, importar, migracion, negocio,
                     oc_pdf, pdf_texto, tablas, textos, xlsx, xlsx_escritor)
 
 WEB = config.RAIZ / "web"
@@ -223,6 +224,68 @@ def config_local_guardar(h, m, cuerpo):
     return 200, _ok({"base_datos": base, "mensaje": "Guardado. La nueva ubicación rige al volver a abrir el programa."})
 
 
+# --- Correo (Gmail) --------------------------------------------------------------
+
+def _estado_correo(h):
+    conf = correo.configuracion(h.server.cfg)
+    return dict(correo.ultimo_estado(), configurado=conf["activo"], usuario=conf["usuario"], servidor=conf["servidor"],
+                asunto=conf["asunto"], minutos=conf["minutos"], dias_atras=conf["dias_atras"],
+                revisar_solo=conf["revisar_solo"], carpeta=str(correo.carpeta_adjuntos(h.server.cfg)),
+                para_revisar=negocio.cantidad_correo_oc(h.conexion()))
+
+
+def correo_estado(h, m, cuerpo):
+    return 200, _ok(_estado_correo(h))
+
+
+def correo_config(h, m, cuerpo):
+    """Guarda el correo en correo.json de esta PC (fuera de git). La clave vacía conserva la guardada (nunca se devuelve)."""
+    datos = leer_json(h, cuerpo)
+    usuario = str(datos.get("usuario") or "").strip()
+    if usuario and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", usuario):
+        raise validacion("El usuario es la dirección de correo completa (por ejemplo, nombre@gmail.com).")
+    clave = str(datos.get("clave_aplicacion") or "").replace(" ", "")
+    if clave and not re.fullmatch(r"[A-Za-z]{16}", clave):
+        raise validacion("La contraseña de aplicación de Google tiene 16 letras (se puede pegar con o sin espacios).")
+    asunto = str(datos.get("asunto") or correo.ASUNTO_POR_DEFECTO).strip()
+    try:
+        minutos = int(datos.get("minutos") or correo.MINUTOS_POR_DEFECTO)
+    except (TypeError, ValueError):
+        raise validacion("Cada cuántos minutos: escribí un número entero.") from None
+    if minutos < 5:
+        raise validacion("Revisar el correo como mucho cada 5 minutos.")
+    actual = config.cargar_correo(h.server.cfg)
+    nuevo = dict(actual, usuario=usuario, asunto=asunto, minutos=minutos, revisar_solo=bool(datos.get("revisar_solo", True)))
+    if clave:
+        nuevo["clave_aplicacion"] = clave
+    if not usuario:
+        nuevo.pop("clave_aplicacion", None)
+    config.guardar_correo(h.server.cfg, nuevo)
+    return 200, _ok(_estado_correo(h))
+
+
+def correo_revisar(h, m, cuerpo):
+    try:
+        resultado = correo.revisar(h.server.cfg, lambda: db.conectar(config.ruta(h.server.cfg, "base_datos")))
+    except correo.ErrorCorreo as error:
+        raise ErrorHTTP(422, "negocio", str(error)) from None
+    return 200, _ok(dict(resultado, estado=_estado_correo(h)))
+
+
+def correo_oc_listar(h, m, cuerpo):
+    return 200, _ok(negocio.listar_correo_oc(h.conexion(), _consulta(h).get("estado") or None))
+
+
+def correo_adjunto_estado(h, m, cuerpo):
+    datos = leer_json(h, cuerpo)
+    return 200, _ok(negocio.marcar_adjunto_correo(h.conexion(), m.group("id"), datos.get("version"), datos.get("estado")))
+
+
+def correo_adjunto_pdf(h, m, cuerpo):
+    nombre, contenido = _pdf_del_correo(h, m.group("id"))
+    return 200, Archivo(contenido, "application/pdf", nombre, en_linea=True)
+
+
 def apagar(h, m, cuerpo):
     servidor = h.server
 
@@ -364,7 +427,13 @@ def oc_listar(h, m, cuerpo):
     efector = q.get("efector") or None
     return 200, _ok(negocio.listar_oc(
         h.conexion(), efector=efector, texto=q.get("q", ""), incluir_excluidas=q.get("excluidas") == "1",
+        area=q.get("area") or None,
     ))
+
+
+def oc_area(h, m, cuerpo):
+    datos = leer_json(h, cuerpo)
+    return 200, _ok(negocio.guardar_area_oc(h.conexion(), m.group("numero"), datos.get("version"), datos.get("area")))
 
 
 def oc_crear(h, m, cuerpo):
@@ -384,10 +453,21 @@ def oc_editar(h, m, cuerpo):
     return 200, _ok(negocio.actualizar_oc(h.conexion(), m.group("numero"), datos.get("version"), datos.get("cambios")))
 
 
+def _pdf_del_correo(h, id_adjunto):
+    """(nombre, contenido) del PDF de la bandeja «OC recibidas por mail»."""
+    fila = negocio.leer_adjunto_correo(h.conexion(), id_adjunto)
+    try:
+        return fila["archivo"] or "oc.pdf", correo.ruta_adjunto(h.server.cfg, fila).read_bytes()
+    except (correo.ErrorCorreo, OSError):
+        raise ErrorHTTP(422, "negocio", "No se encuentra el PDF guardado de ese mail (carpeta correo_oc al lado de la base).") from None
+
+
 def oc_pdf_leer(h, m, cuerpo):
     """PDF digital de la OC (o su texto pegado) → comparación con la base, sin guardar nada."""
     campos, archivos = leer_multipart(h, cuerpo)
     nombre = ""
+    if campos.get("correo_adjunto") and not (archivos.get("archivo") and archivos["archivo"][1]):
+        archivos["archivo"] = _pdf_del_correo(h, campos["correo_adjunto"])
     if archivos.get("archivo") and archivos["archivo"][1]:
         nombre, contenido = archivos["archivo"]
         try:
@@ -411,6 +491,8 @@ def _leer_pdf_de_pedido(h, cuerpo):
     """(nombre del archivo, datos de la OC leídos) de un formulario con el PDF (`archivo`) o su texto (`texto`)."""
     campos, archivos = leer_multipart(h, cuerpo)
     nombre = ""
+    if campos.get("correo_adjunto") and not (archivos.get("archivo") and archivos["archivo"][1]):
+        archivos["archivo"] = _pdf_del_correo(h, campos["correo_adjunto"])
     if archivos.get("archivo") and archivos["archivo"][1]:
         nombre, contenido = archivos["archivo"]
         try:
@@ -439,7 +521,7 @@ def oc_nueva_leer(h, m, cuerpo):
 def oc_nueva_crear(h, m, cuerpo):
     datos = leer_json(h, cuerpo)
     return 200, _ok(negocio.crear_oc_desde_pdf(h.conexion(), datos.get("oc"), datos.get("archivo") or "", datos.get("leido"),
-                                               datos.get("subrenglones")))
+                                               datos.get("subrenglones"), datos.get("correo_adjunto")))
 
 
 def renglon_por_efector(h, m, cuerpo):
@@ -912,11 +994,18 @@ RUTAS = [
     ("POST", re.compile(r"/api/oc"), oc_crear),
     ("GET", re.compile(r"/api/oc/(?P<numero>\d+)"), oc_ficha),
     ("PUT", re.compile(r"/api/oc/(?P<numero>\d+)"), oc_editar),
+    ("PUT", re.compile(r"/api/oc/(?P<numero>\d+)/area"), oc_area),
     ("GET", re.compile(r"/api/oc/(?P<numero>\d+)/consumo"), oc_consumo),
     ("POST", re.compile(r"/api/oc/(?P<numero>\d+)/renglones"), renglon_agregar),
     ("PUT", re.compile(r"/api/oc/(?P<numero>\d+)/renglones/(?P<pos>\d+)/subrenglones"), renglon_subrenglones),
     ("PUT", re.compile(r"/api/oc/(?P<numero>\d+)/renglones/(?P<pos>\d+)/efectores"), renglon_por_efector),
     ("POST", re.compile(r"/api/oc/pdf"), oc_nueva_leer),
+    ("GET", re.compile(r"/api/correo/estado"), correo_estado),
+    ("PUT", re.compile(r"/api/correo/config"), correo_config),
+    ("POST", re.compile(r"/api/correo/revisar"), correo_revisar),
+    ("GET", re.compile(r"/api/correo/oc"), correo_oc_listar),
+    ("POST", re.compile(r"/api/correo/adjuntos/(?P<id>\d+)/estado"), correo_adjunto_estado),
+    ("GET", re.compile(r"/api/correo/adjuntos/(?P<id>\d+)/pdf"), correo_adjunto_pdf),
     ("POST", re.compile(r"/api/oc/desde-pdf"), oc_nueva_crear),
     ("POST", re.compile(r"/api/oc/(?P<numero>\d+)/pdf"), oc_pdf_leer),
     ("GET", re.compile(r"/api/tablas/(?P<nombre>[a-z]+)"), tabla_ver),
@@ -1111,6 +1200,23 @@ def crear_servidor(puerto, cfg):
     except (sqlite3.Error, OSError, db.BaseNoDisponible):
         httpd.estado_db = "sin_base"
     return httpd
+
+
+def programar_correo(cfg, espera=time.sleep):
+    """Mientras el programa está abierto, revisa el correo cada `minutos` (si está configurado y con «revisar solo»).
+    Un error queda anotado (se ve en Configuración y en la bandeja) y se reintenta en la vuelta siguiente."""
+    def bucle():
+        espera(20)  # deja arrancar el servidor primero
+        while True:
+            conf = correo.configuracion(cfg)
+            if conf["activo"] and conf["revisar_solo"]:
+                try:
+                    correo.revisar(cfg, lambda: db.conectar(config.ruta(cfg, "base_datos")))
+                except Exception:  # noqa: BLE001 — correo.ErrorCorreo queda anotado; otro error no corta el programa
+                    pass
+            espera(conf["minutos"] * 60)
+
+    threading.Thread(target=bucle, name="correo", daemon=True).start()
 
 
 def consultar_salud(puerto, timeout=0.5):

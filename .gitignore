@@ -14,3 +14,6 @@ salidas/
 # Bytecode de Python
 __pycache__/
 *.pyc
+
+# Correo de cada PC (contraseña de aplicación de Gmail): nunca se versiona
+correo.json

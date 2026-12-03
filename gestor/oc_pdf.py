@@ -280,6 +280,52 @@ def _desglose(renglon, avisos):
     return desglose
 
 
+RE_INICIO_CONTACTO = re.compile(r"CONTACTOS?\s+DE\s+ENTREGA", re.IGNORECASE)
+RE_FIN_CONTACTO = re.compile(r"FACTURACI[OÓ]N|DETALLE\s+DE\s+LA\s+ORDEN", re.IGNORECASE)
+RE_NOMBRE_CONTACTO = re.compile(r"^\s*(?:[·•\-]\s*)?NOMBRE\s+Y\s+APELLIDO\s*:\s*(.*?)(?:[ \t]{2,}|$)")
+RE_CORREO_CONTACTO = re.compile(r"^\s*(?:[·•\-]\s*)?CORREO\s+ELECTR[OÓ]NICO\s*:\s*([^\s;,]+@[^\s;,]+)")
+RE_CORREO = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+
+
+def contactos_entrega(texto):
+    """Contactos del apartado «CONTACTO(S) DE ENTREGA» de la OC: [{nombre, correo}] (el área a cargo sale de acá).
+
+    Toma los renglones rotulados «NOMBRE Y APELLIDO:» y «CORREO ELECTRÓNICO:»; si el apartado no los tiene, los correos
+    que aparezcan en el texto del apartado.
+    """
+    texto = (texto or "").replace("\r\n", "\n").replace("\r", "\n").replace("\f", "\n")
+    inicio = RE_INICIO_CONTACTO.search(texto)
+    if inicio is None:
+        return []
+    resto = texto[inicio.end():]
+    fin = RE_FIN_CONTACTO.search(resto)
+    seccion = resto[:fin.start()] if fin is not None else resto[:2000]
+    contactos, actual = [], None
+    for linea in seccion.split("\n"):
+        m = RE_NOMBRE_CONTACTO.match(linea)
+        if m is not None:
+            actual = {"nombre": _espacios(m.group(1)).rstrip(". "), "correo": ""}
+            contactos.append(actual)
+            continue
+        m = RE_CORREO_CONTACTO.match(linea)
+        if m is not None:
+            correo = m.group(1).rstrip(".").lower()
+            if actual is not None and not actual["correo"]:
+                actual["correo"] = correo
+            else:
+                contactos.append({"nombre": "", "correo": correo})
+            actual = None
+    if not contactos:
+        contactos = [{"nombre": "", "correo": c.rstrip(".").lower()} for c in RE_CORREO.findall(seccion)]
+    vistos, unicos = set(), []
+    for c in contactos:
+        clave = c["correo"] or util.normalizar_texto(c["nombre"])
+        if clave and clave not in vistos:
+            vistos.add(clave)
+            unicos.append(c)
+    return unicos
+
+
 def leer_oc(texto):
     """Datos de la OC desde el texto del PDF. Lanza OcIlegible si no encuentra el número ni renglones."""
     texto = (texto or "").replace("\r\n", "\n").replace("\r", "\n").replace("\f", "\n")
@@ -347,6 +393,7 @@ def leer_oc(texto):
         "objeto": objeto,
         "objeto_articulo": articulo_sugerido(objeto_completo or objeto),
         "importe_total_centavos": total,
+        "contactos_entrega": contactos_entrega(texto),
         "renglones": renglones,
         "avisos": avisos,
     }

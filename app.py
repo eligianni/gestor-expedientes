@@ -82,6 +82,7 @@ def main(argv=None):
     except Exception:  # noqa: BLE001 — un backup fallido no impide arrancar; se ve en /api/base/estado
         pass
     _programar_backups_diarios(cfg)
+    server.programar_correo(httpd.cfg)
     if not args.no_browser:
         threading.Timer(0.5, webbrowser.open, args=(url,)).start()
     try:

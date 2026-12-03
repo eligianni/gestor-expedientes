@@ -45,3 +45,27 @@ def guardar_config(cfg):
     with open(destino, "w", encoding="utf-8") as archivo:
         json.dump(limpio, archivo, ensure_ascii=False, indent=2)
         archivo.write("\n")
+
+
+def ruta_correo(cfg):
+    """correo.json al lado del config.json en uso: datos del correo de esta PC (con la contraseña de aplicación).
+    Va aparte porque config.json se versiona en git y esto no debe subirse nunca (está en .gitignore)."""
+    return Path(cfg["_dir"]) / "correo.json" if cfg.get("_dir") else ruta_config().parent / "correo.json"
+
+
+def cargar_correo(cfg):
+    ruta = ruta_correo(cfg)
+    if not ruta.is_file():
+        return {}
+    try:
+        with open(ruta, encoding="utf-8") as archivo:
+            datos = json.load(archivo)
+    except (OSError, ValueError):
+        return {}
+    return datos if isinstance(datos, dict) else {}
+
+
+def guardar_correo(cfg, datos):
+    with open(ruta_correo(cfg), "w", encoding="utf-8") as archivo:
+        json.dump(datos, archivo, ensure_ascii=False, indent=2)
+        archivo.write("\n")
