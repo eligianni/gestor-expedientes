@@ -1180,6 +1180,19 @@ def _validar_datos(datos):
     return datos
 
 
+def numero_factura_tal_cual(numero):
+    """El N° de factura como figura en la FC (punto de venta de 4 o 5 dígitos), sin espacios ni guiones:
+    "00004B00000341" queda igual; "0002 - 00003908" → "000200003908"."""
+    texto = re.sub(r"[\s\-]", "", numero) if isinstance(numero, str) else ""
+    return texto.upper()
+
+
+def numero_factura_de(exp):
+    """N° de la factura del expediente tal cual la FC (si no hay datos, la columna normalizada)."""
+    factura = (exp.get("datos") or {}).get("factura") or {}
+    return numero_factura_tal_cual(factura.get("numero")) if factura.get("numero") else (exp.get("factura") or "")
+
+
 def numero_factura_normalizado(numero):
     """"0003B00031812" → "0003B00031812"; "0002 - 00003908" → "000200003908"; vacío → ""."""
     texto = numero.strip() if isinstance(numero, str) else ""
@@ -3139,6 +3152,8 @@ def _expedientes_de_entrega(con, entrega_id):
         fila = dict(fila)
         factura = _datos_de(fila).get("factura") or {}
         centavos = factura.get("centavos") if isinstance(factura, dict) else None
+        if isinstance(factura, dict) and factura.get("numero"):
+            fila["factura"] = numero_factura_tal_cual(factura["numero"])  # como figura en la FC, no el del SII
         fila.pop("datos", None)
         fila["importe_centavos"] = centavos if isinstance(centavos, int) and not isinstance(centavos, bool) else None
         resultado.append(fila)
@@ -3169,6 +3184,12 @@ def anular_entrega(con, entrega_id, version, motivo):
     return obtener_entrega(con, entrega_id)
 
 
+def _gde_pdf_de_oc(con, numero):
+    """N° GDE (IF) del PDF de la OC cargado en su ficha ("" si no hay)."""
+    oc = db.leer_fila(con, "oc", {"numero": numero}) if numero else None
+    return (oc or {}).get("gde_pdf_oc") or ""
+
+
 def tramitacion_entrega(con, entrega_id):
     """La entrega con cada expediente listo para tramitar: IF cargados y faltantes, y los datos de la factura en SAP."""
     entrega = obtener_entrega(con, entrega_id)
@@ -3181,7 +3202,8 @@ def tramitacion_entrega(con, entrega_id):
         fila = dict(resumen, gde=datos.get("gde") or {}, tramite=datos.get("tramite") or {},
                     remitos=[r["numero"] for r in datos.get("remitos") or [] if not r.get("es_equipo_comodato")],
                     remito_equipo=next((r["numero"] for r in datos.get("remitos") or [] if r.get("es_equipo_comodato")), None),
-                    faltan_if=faltan_if(datos), version=exp["version"])
+                    faltan_if=faltan_if(datos), version=exp["version"],
+                    if_oc=(datos.get("gde") or {}).get("oc_pdf") or _gde_pdf_de_oc(con, exp.get("oc")))
         try:
             fila["factura_sap"] = textos.factura_sap(contexto_textos(con, exp["id"]), limite)
         except textos.TextoIncompleto as error:

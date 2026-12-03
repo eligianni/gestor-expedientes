@@ -139,6 +139,14 @@ class PruebaExcelDeLaEntrega(ayudas.CasoConServidor):
                          (exp["oc"], exp["sap"], EX, "08-26"))
         self.assertEqual(entrega_datos["FACTURA"], "0003B00031812")
         encabezados, fila = hojas["Factura SAP"][1], hojas["Factura SAP"][2]
+        # Las columnas en el orden de la planilla de carga en SAP («TXT CABECERA» ocupa dos columnas).
+        encabezados = [e or "" for e in encabezados]
+        self.assertEqual(encabezados, ["PROVEEDOR", "FECHA DOC", "N° FACTURA", "FECHA CONTAB.", "IMPORTE SAP",
+                                       "TXT DATOS BÁSICOS", "OC", "ASIGNACIÓN/OC", "TXT CABECERA", "", "TIPO DOC", "EE"])
         datos = dict(zip(encabezados, fila))
-        self.assertEqual((datos["EXPEDIENTE"], datos["N° DOCUMENTO SAP"], datos["ESTADO SAP"]), (EX, "5105600123", "Preliminar"))
-        self.assertEqual(datos["TXT CABECERA (AL INGRESAR)"], "0000-0000-0000000-0")
+        self.assertEqual(datos["PROVEEDOR"], exp["razon_social"])
+        self.assertEqual((datos["N° FACTURA"], datos["OC"], datos["ASIGNACIÓN/OC"], datos["TIPO DOC"], datos["EE"]),
+                         ("0003B00031812", exp["oc"], "OC " + exp["oc"], "KE", EX))
+        self.assertRegex(datos["IMPORTE SAP"], r"^\d+\.\d{2}$")
+        self.assertEqual(fila[8:10], ["0000-0000-0000000-0", "08/26 HBI OC " + exp["oc"]])
+        self.assertTrue(datos["TXT DATOS BÁSICOS"].startswith("HBI - OC " + exp["oc"]))

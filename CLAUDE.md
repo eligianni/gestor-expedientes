@@ -268,7 +268,12 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   arriba de la entrega; reemplazó al CSV de NUMERACIÓN) lleva tres solapas: «Entrega» (OC, proveedor, razón social,
   remitos, período, factura, código de trámite del SII, EX y fecha de envío; `filas_entrega`), «IF» (NUMERACIÓN) y
   «Factura SAP» (`exportes.HOJAS_EXTRA_XLSX` devuelve las hojas de antes y de después, `filas_factura_sap`); el escritor arma
-  varias solapas con `xlsx_escritor.contenido_xlsx_hojas`.
+  varias solapas con `xlsx_escritor.contenido_xlsx_hojas`. La hoja «Factura SAP» sigue la planilla de carga en SAP, en este
+  orden: PROVEEDOR (razón social), FECHA DOC, N° FACTURA, FECHA CONTAB., IMPORTE SAP (`9905840.00`), TXT DATOS BÁSICOS, OC,
+  ASIGNACIÓN/OC, TXT CABECERA en dos columnas (ceros | después), TIPO DOC (siempre KE) y EE; el paso 8 y «Datos para SAP» de
+  la entrega muestran lo mismo en ese orden. En la entrega, Excel y NUMERACIÓN el N° de factura va tal cual la FC
+  (`negocio.numero_factura_tal_cual` / `numero_factura_de`, punto de venta de 5 dígitos incluido), no la columna
+  normalizada a 4. La tabla de IF de la entrega tiene «IF OC» (`if_oc`: `gde.oc_pdf` o el `gde_pdf_oc` de la OC).
 - Expediente COMÚN = trámite en el orden real (`PASOS_TRAMITE` en `app.js`, contenedores 1, 2, 8, 9, 3, 10–14): OC y
   período → remitos → CV (en firma + N° GDE) → ingreso en SAP (MIGO por remito / ML81N con el período validado y centro
   HBI/HUR, `textos.entrada_sap`) → factura y SII → caratulación (controles en orden + datos de `parametros.caratulacion`
