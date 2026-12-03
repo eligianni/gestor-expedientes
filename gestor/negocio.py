@@ -207,8 +207,9 @@ def _leer_oc(con, numero):
     return oc
 
 
-def listar_oc(con, efector=None, texto="", incluir_excluidas=False):
-    """OC con su proveedor, filtradas por efector, texto (sin tildes ni mayúsculas) y exclusión."""
+def listar_oc(con, efector=None, texto="", incluir_excluidas=False, area=None):
+    """OC con su proveedor, filtradas por efector, texto (sin tildes ni mayúsculas), exclusión y área a cargo
+    (`area`: nombre del área o «Sin área»)."""
     sql = (
         "SELECT oc.numero, oc.efector, oc.sap, p.razon_social, oc.objeto, oc.tipo, oc.comodato, oc.centralizada, "
         "oc.vig_desde, oc.vig_hasta, oc.excluida, oc.origen, oc.cerrada_sap, oc.version, oc.concepto_corto, "
@@ -244,10 +245,14 @@ def listar_oc(con, efector=None, texto="", incluir_excluidas=False):
     if efector in EFECTORES:
         filas = [f for f in filas if efector in f["efectores"]]
     con_pdf = ocs_con_pdf(con)
+    areas = areas_de_ocs(con)
     for f in filas:
+        f["area"] = areas.get(f["numero"], "")
         f["renglones_otro_centro"] = otros.get(f["numero"], 0)
         f["pdf_cargado"] = f["numero"] in con_pdf
         f["cerrada"] = oc_cerrada(con, f)
+    if area:
+        filas = [f for f in filas if (f["area"] or SIN_AREA) == area]
     buscado = util.normalizar_texto(texto or "")
     if buscado:
         filas = [
@@ -317,7 +322,8 @@ def ficha_oc(con, numero):
     oc["efectores"] = efectores_de_oc(con, oc)
     oc["cerrada"] = oc_cerrada(con, oc)
     return {"oc": oc, "proveedor": proveedor, "renglones": renglones, "expedientes": expedientes,
-            "pdf_oc": ultimo_pdf_oc(con, oc["numero"])}
+            "pdf_oc": ultimo_pdf_oc(con, oc["numero"]), "area": area_de_oc(con, oc["numero"]),
+            "areas_disponibles": sorted(responsables_por_area(db.leer_parametros(con)))}
 
 
 def _resumen_expediente_oc(fila):
@@ -564,6 +570,209 @@ def ultimo_pdf_oc(con, numero):
     return {"fecha": fila["fecha"], "usuario": fila["usuario"], "archivo": despues.get("archivo") or ""}
 
 
+# --- Área a cargo de la OC ----------------------------------------------------------
+# Sale del «Contacto de entrega» del PDF de la OC comparado con los responsables de cada área (parámetro compartido
+# `areas_responsables`, editable en Configuración): primero por correo y, si no, por nombre. Los contactos se guardan
+# en la tabla `oc_area`; el área se calcula al leer, así un cambio de responsables rige para todas las OC. Se puede
+# fijar a mano (`area_manual`), y entonces manda esa.
+
+AREAS_RESPONSABLES = {
+    "Mantenimiento": [
+        {"nombre": "Silvana Avena", "correo": "savena@proyectos.pami.org.ar"},
+        {"nombre": "Jonathan Lara", "correo": "jolara@proyectos.pami.org.ar"},
+        {"nombre": "Federico Manzán", "correo": "fmanzan@proyectos.pami.org.ar"},
+        {"nombre": "Natalia Fernández", "correo": "nafernandez@proyectos.pami.org.ar"},
+        {"nombre": "Nicolás García", "correo": "nmgarcia@pami.org.ar"},
+    ],
+}
+SIN_AREA = "Sin área"
+
+
+def responsables_por_area(parametros):
+    """{área: [{nombre, correo}]} del parámetro `areas_responsables` (o el de siempre si no está)."""
+    valor = parametros.get("areas_responsables")
+    if not isinstance(valor, dict):
+        valor = AREAS_RESPONSABLES
+    limpio = {}
+    for area, lista in valor.items():
+        area = str(area or "").strip()
+        if not area or area == SIN_AREA:
+            continue
+        limpio[area] = [
+            {"nombre": str((r or {}).get("nombre") or "").strip(), "correo": str((r or {}).get("correo") or "").strip().lower()}
+            for r in (lista if isinstance(lista, list) else []) if isinstance(r, dict)
+        ]
+    return limpio
+
+
+def _palabras(nombre):
+    return set(util.normalizar_texto(re.sub(r"[^\w\s]", " ", nombre or "")).split())
+
+
+def area_de_contactos(parametros, contactos):
+    """Área cuyo responsable figura en los contactos de entrega: primero por correo, después por nombre ("" si ninguna)."""
+    areas = responsables_por_area(parametros)
+    contactos = [c for c in contactos or [] if isinstance(c, dict)]
+    correos = {str(c.get("correo") or "").strip().lower() for c in contactos} - {""}
+    for area, responsables in areas.items():
+        if any(r["correo"] and r["correo"] in correos for r in responsables):
+            return area
+    nombres = [_palabras(c.get("nombre")) for c in contactos]
+    for area, responsables in areas.items():
+        for r in responsables:
+            buscado = _palabras(r["nombre"])
+            if len(buscado) >= 2 and any(buscado <= n for n in nombres):
+                return area
+    return ""
+
+
+def _info_area(parametros, fila):
+    contactos = []
+    if fila is not None:
+        try:
+            contactos = json.loads(fila["contactos"] or "[]")
+        except ValueError:
+            contactos = []
+    manual = (fila["area_manual"] if fila is not None else "") or ""
+    automatica = area_de_contactos(parametros, contactos)
+    area = manual or automatica
+    return {"area": "" if area == SIN_AREA else area, "manual": manual, "automatica": automatica,
+            "contactos": contactos, "version": fila["version"] if fila is not None else None}
+
+
+def areas_de_ocs(con):
+    """{numero de OC: área ("" sin área)} de todas las OC que tienen contactos o área fijada a mano."""
+    parametros = db.leer_parametros(con)
+    return {fila["oc"]: _info_area(parametros, fila)["area"] for fila in con.execute("SELECT * FROM oc_area")}
+
+
+def area_de_oc(con, numero):
+    return _info_area(db.leer_parametros(con), con.execute("SELECT * FROM oc_area WHERE oc = ?", (str(numero),)).fetchone())
+
+
+def _guardar_contactos_oc(con, numero, contactos):
+    """Dentro de una transacción: guarda los contactos de entrega leídos del PDF (no toca el área fijada a mano)."""
+    limpios = [{"nombre": str(c.get("nombre") or "").strip(), "correo": str(c.get("correo") or "").strip().lower()}
+               for c in contactos or [] if isinstance(c, dict)]
+    limpios = [c for c in limpios if c["nombre"] or c["correo"]]
+    fila = db.leer_fila(con, "oc_area", {"oc": numero})
+    if fila is None:
+        if limpios:
+            db.insertar(con, "oc_area", {"oc": numero, "contactos": limpios, "area_manual": ""})
+        return
+    if limpios and json.loads(fila["contactos"] or "[]") != limpios:
+        db.actualizar_con_version(con, "oc_area", {"oc": numero}, fila["version"], {"contactos": limpios})
+
+
+def guardar_area_oc(con, numero, version, area):
+    """Fija a mano el área a cargo de la OC ("" vuelve a la del contacto de entrega; «Sin área» la saca)."""
+    area = str(area or "").strip()
+    with db.transaccion(con):
+        oc = _leer_oc(con, numero)
+        validas = set(responsables_por_area(db.leer_parametros(con))) | {SIN_AREA}
+        if area and area not in validas:
+            raise ErrorValidacion("Área desconocida: %s. Las áreas se configuran en Configuración." % area)
+        fila = db.leer_fila(con, "oc_area", {"oc": oc["numero"]})
+        if fila is None:
+            if version not in (None, ""):
+                raise db.ConflictoVersion()
+            db.insertar(con, "oc_area", {"oc": oc["numero"], "contactos": [], "area_manual": area})
+        else:
+            db.actualizar_con_version(con, "oc_area", {"oc": oc["numero"]}, _version(version), {"area_manual": area})
+    return ficha_oc(con, numero)
+
+
+# --- Bandeja «OC recibidas por mail» (tabla correo_adjunto; la llena gestor/correo.py) ----------
+
+ESTADOS_ADJUNTO = ("NUEVO", "PROCESADO", "DESCARTADO", "ILEGIBLE")
+
+
+def mensajes_de_correo_conocidos(con):
+    """Message-ID de los mails ya registrados (no se vuelven a bajar)."""
+    return {fila["message_id"] for fila in con.execute("SELECT DISTINCT message_id FROM correo_adjunto")}
+
+
+def registrar_adjuntos_correo(con, filas):
+    """Agrega a la bandeja los adjuntos bajados. Idempotente: un mail ya registrado o un PDF idéntico a uno que ya está
+    no se repite. Devuelve cuántos PDF nuevos quedaron para revisar."""
+    nuevos = 0
+    with db.transaccion(con):
+        for f in filas:
+            if con.execute("SELECT 1 FROM correo_adjunto WHERE message_id = ? AND archivo = ?",
+                           (f["message_id"], f["archivo"])).fetchone() is not None:
+                continue
+            if f["sha256"] and con.execute("SELECT 1 FROM correo_adjunto WHERE sha256 = ?", (f["sha256"],)).fetchone():
+                # El mismo PDF ya llegó en otro mail: queda registrado (así no se vuelve a bajar) pero no se revisa.
+                f = dict(f, estado="DESCARTADO", detalle="El mismo PDF ya había llegado en otro mail.")
+            db.insertar(con, "correo_adjunto", {
+                "message_id": f["message_id"], "asunto": f["asunto"][:300], "remitente": f["remitente"][:200],
+                "fecha_mail": f["fecha_mail"], "archivo": f["archivo"][:200], "ruta": f["ruta"], "sha256": f["sha256"],
+                "numero_oc": f["numero_oc"], "estado": f["estado"], "detalle": f["detalle"][:500],
+                "usuario": getpass.getuser(), "creado": db.ahora_utc()})
+            if f["estado"] == "NUEVO":
+                nuevos += 1
+    return nuevos
+
+
+def leer_adjunto_correo(con, id_adjunto):
+    fila = db.leer_fila(con, "correo_adjunto", {"id": _entero(id_adjunto, "adjunto", minimo=1)})
+    if fila is None:
+        raise NoEncontrado("No existe el adjunto %s." % id_adjunto)
+    return fila
+
+
+def listar_correo_oc(con, estado=None):
+    """Bandeja: adjuntos (los NUEVO e ILEGIBLE por defecto; `estado` "todos" trae todo) con lo que se sabe de su OC."""
+    if estado == "todos":
+        filas = con.execute("SELECT * FROM correo_adjunto ORDER BY fecha_mail DESC, id DESC").fetchall()
+    elif estado in ESTADOS_ADJUNTO:
+        filas = con.execute("SELECT * FROM correo_adjunto WHERE estado = ? ORDER BY fecha_mail DESC, id DESC",
+                            (estado,)).fetchall()
+    else:
+        filas = con.execute("SELECT * FROM correo_adjunto WHERE estado IN ('NUEVO', 'ILEGIBLE') "
+                            "ORDER BY fecha_mail DESC, id DESC").fetchall()
+    con_pdf = ocs_con_pdf(con)
+    resultado = []
+    for fila in filas:
+        x = dict(fila)
+        x.pop("sha256", None)
+        oc = con.execute("SELECT oc.numero, p.razon_social FROM oc JOIN proveedor p ON p.sap = oc.sap WHERE oc.numero = ?",
+                         (x["numero_oc"],)).fetchone() if x["numero_oc"] else None
+        x["oc_existe"] = oc is not None
+        x["razon_social"] = oc["razon_social"] if oc is not None else ""
+        x["pdf_cargado"] = x["numero_oc"] in con_pdf
+        resultado.append(x)
+    return resultado
+
+
+def cantidad_correo_oc(con):
+    return con.execute("SELECT COUNT(*) FROM correo_adjunto WHERE estado = 'NUEVO'").fetchone()[0]
+
+
+def marcar_adjunto_correo(con, id_adjunto, version, estado):
+    """Descarta un adjunto de la bandeja o lo vuelve a poner para revisar (NUEVO)."""
+    if estado not in ("DESCARTADO", "NUEVO", "PROCESADO"):
+        raise ErrorValidacion("Estado inválido para el adjunto: %s." % estado)
+    with db.transaccion(con):
+        actual = leer_adjunto_correo(con, id_adjunto)
+        if estado == "NUEVO" and not actual["numero_oc"]:
+            raise ErrorNegocio("Ese adjunto no se pudo leer como OC: no se puede revisar.")
+        db.actualizar_con_version(con, "correo_adjunto", {"id": actual["id"]}, _version(version), {"estado": estado})
+    return leer_adjunto_correo(con, id_adjunto)
+
+
+def _procesar_adjunto(con, id_adjunto, numero):
+    """Dentro de una transacción: el PDF del mail ya se usó para crear o actualizar la OC → PROCESADO."""
+    if id_adjunto in (None, ""):
+        return
+    fila = db.leer_fila(con, "correo_adjunto", {"id": _entero(id_adjunto, "adjunto", minimo=1)})
+    if fila is None or fila["estado"] == "PROCESADO":
+        return
+    if fila["numero_oc"] and fila["numero_oc"] != str(numero):
+        raise ErrorNegocio("El adjunto del mail es de la OC %s, no de la %s." % (fila["numero_oc"], numero))
+    db.actualizar_con_version(con, "correo_adjunto", {"id": fila["id"]}, fila["version"], {"estado": "PROCESADO"})
+
+
 # Subrenglones (los del PDF de la OC: 1-10, 1-20…). No tienen columna propia: van en `renglon.crudo["_subrenglones"]`
 # y la importación del z_compras2 los conserva. Su cantidad es la que va en el certificado de validación.
 CLAVE_SUBRENGLONES = "_subrenglones"
@@ -762,7 +971,7 @@ def comparar_oc_pdf(con, numero, leido):
             "ultimo_pdf": ultimo_pdf_oc(con, oc["numero"])}
 
 
-def crear_oc_desde_pdf(con, datos, archivo="", leido=None, subrenglones=None):
+def crear_oc_desde_pdf(con, datos, archivo="", leido=None, subrenglones=None, correo_adjunto=None):
     """Alta de una OC con los datos del PDF confirmados por la usuaria (ventana «Nueva OC»).
 
     Es una OC cargada a mano (origen MANUAL) con todos sus datos como manuales —también cantidad, unidad, precio y
@@ -781,6 +990,9 @@ def crear_oc_desde_pdf(con, datos, archivo="", leido=None, subrenglones=None):
             if manuales != json.loads(fila.get("campos_manuales") or "[]"):
                 db.actualizar_con_version(con, "renglon", {"oc": numero, "pos": fila["pos"]}, fila["version"],
                                           {"campos_manuales": manuales})
+        if isinstance(leido, dict):
+            _guardar_contactos_oc(con, numero, leido.get("contactos_entrega"))
+        _procesar_adjunto(con, correo_adjunto, numero)
         db.registrar_evento(con, "IMPORTACION", "oc", {"numero": numero}, None, {
             "fuente": FUENTE_PDF, "archivo": _texto(archivo, "archivo"), "alta": True,
             "leido": leido if isinstance(leido, dict) else {},
@@ -898,6 +1110,8 @@ def aplicar_oc_pdf(con, numero, datos):
             descripciones = {s["pos"]: s.get("descripcion") for s in subrenglones_de(fila)}
             lista = [dict(s, descripcion=descripciones.get(s["pos"]) or s["descripcion"]) for s in lista]
             _escribir_subrenglones(con, actual["numero"], pos, lista)
+        _guardar_contactos_oc(con, actual["numero"], leido.get("contactos_entrega"))
+        _procesar_adjunto(con, datos.get("correo_adjunto"), actual["numero"])
         db.registrar_evento(con, "IMPORTACION", "oc", {"numero": actual["numero"]}, None, {
             "fuente": FUENTE_PDF, "archivo": archivo, "leido": leido,
             "campos_oc": sorted(c for c in validos_oc if c != "campos_manuales"),
@@ -1883,7 +2097,7 @@ def textos_del_expediente(con, id_expediente):
 
 # Datos para caratular en GDE (los mismos para HBI y CASPH); se editan en Configuración (parámetro `caratulacion`).
 CARATULACION = {"codigo_tramite": "PAMI00058", "mail": "contablehbi@pami.org.ar", "numero": "37549700", "oficina": "contable"}
-PARAMETROS_POR_DEFECTO = {"caratulacion": CARATULACION}
+PARAMETROS_POR_DEFECTO = {"caratulacion": CARATULACION, "areas_responsables": AREAS_RESPONSABLES}
 
 
 def datos_caratulacion(parametros):
@@ -2862,6 +3076,10 @@ def alertas(con, hoy=None, integridad_ok=True):
     lista.extend(_alertas_oc(con, hoy))
     lista.extend(_alertas_expedientes(con, hoy))
     lista.extend(_alertas_comunicaciones(con, hoy))
+    por_correo = cantidad_correo_oc(con)
+    if por_correo:
+        lista.append(_alerta("oc_por_correo", 2, "%d OC recibida%s por mail para revisar en Órdenes de compra."
+                             % (por_correo, "" if por_correo == 1 else "s"), fecha=util.iso(hoy)))
     comunes = comunes_de_centralizadas(con)
     if comunes:
         lista.append(_alerta("comunes_de_centralizadas", 2,

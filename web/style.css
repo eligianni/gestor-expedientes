@@ -834,3 +834,22 @@ button.kpi:hover { background: var(--superficie-hundida); border-color: var(--bo
 .anotacion-cabecera .campo-casilla { margin: 0; }
 .anotacion-texto { margin: 6px 0 0; white-space: pre-wrap; }
 @media (prefers-reduced-motion: reduce) { .atencion-signo { animation: none; } }
+
+/* --- OC recibidas por mail y área a cargo --- */
+.grilla-filtros { display: grid; grid-template-columns: minmax(240px, 2fr) minmax(180px, 1fr); gap: 12px 16px; align-items: end; }
+@media (max-width: 700px) { .grilla-filtros { grid-template-columns: 1fr; } }
+a.boton-enlace { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 14px;
+  border: 1px solid var(--borde-fuerte); border-radius: 7px; background: var(--superficie); color: var(--texto);
+  font-weight: 500; text-decoration: none; transition: background-color 120ms ease-out; }
+a.boton-enlace:hover { background: var(--superficie-hundida); border-color: var(--borde-control); }
+a.boton-enlace:focus-visible { outline: 3px solid var(--foco); outline-offset: 2px; }
+.bandeja-correo { border-left: 3px solid var(--info); }
+.bandeja-correo.bandeja-vacia { border-left: 0; display: flex; gap: 12px; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; margin-bottom: 16px; }
+.bandeja-encabezado { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.bandeja-encabezado .titulo-chico { margin: 0; }
+.acciones-celda { justify-content: center; flex-wrap: nowrap; margin: 0; }
+.nota-correo { margin: 0 0 16px; }
+.dato-nota { display: block; font-size: 12px; }
+.texto-exito { color: var(--exito); font-weight: 500; }
+@media (prefers-reduced-motion: reduce) { a.boton-enlace { transition: none; } }

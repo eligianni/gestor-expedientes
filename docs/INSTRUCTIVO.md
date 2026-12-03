@@ -79,6 +79,26 @@ una OC que no está: importar antes el z_compras2). Se puede repetir: lo ya migr
 - El **Calendario** muestra cada OC por mes: `V` validado, `C` en curso, `P` pendiente en plazo, `A` atrasado,
   `M` pendiente con motivo, `·` sin iniciar, `-` fuera de vigencia. Inicio junta las alertas del día.
 
+### OC que llegan por mail (NOTIFICACION OC)
+
+- Las OC que manda Compras por Gmail con el asunto «NOTIFICACION OC» pueden llegar solas al programa. Se configura una vez
+  en cada PC: Configuración → **Correo para las «NOTIFICACION OC»**: la cuenta de Gmail y una **contraseña de aplicación**
+  (Google → Seguridad → Verificación en dos pasos → Contraseñas de aplicaciones: da 16 letras). Esa clave queda solo en esa
+  PC, no en la base compartida. **Probar ahora** confirma que entra.
+- El programa solo lee el correo: no borra, no mueve y no marca nada como leído. Mientras está abierto lo revisa cada 15
+  minutos (se puede cambiar) y guarda los PDF en la carpeta `correo_oc`, al lado de la base.
+- En **Órdenes de compra** aparece la bandeja **OC recibidas por mail**: **Revisar y crear** (OC nueva) o **Comparar** (OC que
+  ya está) abren la misma ventana de «Nueva OC» para confirmar los datos; nada se da de alta sin confirmar. **Descartar** la
+  saca de la bandeja (el mail sigue en el correo). El mismo PDF reenviado no se repite.
+
+### Área a cargo de cada OC
+
+- Sale sola del **Contacto de entrega** del PDF de la OC: si el correo (o, si no, el nombre y apellido) es de un responsable
+  de un área, la OC es de esa área. Los responsables se editan en Configuración → **Áreas a cargo de las OC** (por ahora,
+  Mantenimiento). Se puede agregar otra área con sus responsables.
+- En Órdenes de compra se filtra por **Área a cargo** (también «Sin área»: las que todavía no tienen el PDF cargado) y el
+  área aparece como etiqueta. En la ficha, el lápiz al lado del área la cambia a mano si no corresponde.
+
 ## Revisión manual por pantalla
 
 Recorrer cada pantalla solo con el teclado (Tab, Mayús+Tab, Enter, Espacio) y mirar: el foco siempre visible (recuadro

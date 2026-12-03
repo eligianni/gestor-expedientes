@@ -51,6 +51,7 @@ en `finally`. Textos: `negocio.contexto_textos` → `gestor/textos.py` (puro) �
 | `gestor/oc_pdf.py`, `gestor/factura_pdf.py` | `util` | base, archivos, `negocio` |
 | `gestor/tablas.py` | `db`, `negocio` (solo lectura), `util`, `xlsx_escritor` | escribir la base, `server` |
 | `gestor/migracion.py` | `db`, `util`, `xlsx`, `negocio` | `server` |
+| `gestor/correo.py` | `config`, `db`, `negocio`, `oc_pdf`, `pdf_texto`, `util` | `server`; escribir en el buzón |
 | `gestor/textos.py`, `gestor/letras.py`, `gestor/util.py` | stdlib, `util`, `letras` | base, archivos, `negocio` |
 | `gestor/db.py` | stdlib | cualquier otro módulo de `gestor` salvo `config` |
 | `web/*` | nada externo (sin CDN); archivos propios en `web/` (la fuente en `web/fuentes/`) | llamar `fetch` fuera de `api()` |
@@ -71,6 +72,8 @@ en `finally`. Textos: `negocio.contexto_textos` → `gestor/textos.py` (puro) �
 | Texto de un PDF digital | `gestor/pdf_texto.py` → `texto_de_pdf` (sin OCR; descifra los PDF que se abren sin contraseña: RC4, AES-128, AES-256 en Python puro) |
 | Datos de la factura desde su PDF | `gestor/factura_pdf.py` → `leer_factura` (varios formatos; sin descripción de ítems) |
 | Datos de la OC desde su PDF | `gestor/oc_pdf.py` → `leer_oc`; comparar/aplicar en `negocio.comparar_oc_pdf` / `aplicar_oc_pdf` |
+| Gmail «NOTIFICACION OC» | `gestor/correo.py` (IMAP solo lectura) → tabla `correo_adjunto` (bandeja, `negocio.listar_correo_oc`) |
+| Área a cargo de la OC | `negocio.area_de_contactos` + parámetro `areas_responsables` + tabla `oc_area` |
 | Migración del seguimiento en Excel | `gestor/migracion.py` (NUMERACIÓN + solapa HBI 20252026 → expedientes, entregas) |
 | Pantalla Tablas y su Excel | `gestor/tablas.py` (columnas por tabla) + `web/app.js` (filtros, orden, vistas) |
 | Identidad de la app | `gestor/__init__.py` → `APP_ID = "gestor-expedientes"`, `__version__ = "0.1.0"` |
@@ -134,7 +137,9 @@ usa solo `var(--...)`. Sin modo oscuro.
 |---|---|---|---|
 | `GESTOR_CONFIG` | no | `gestor/config.py` → `ruta_config()` | la fija `tests/ayudas.py`; en uso normal no existe |
 
-No hay `.env` ni secretos. `config.json` es local de cada PC; los parámetros compartidos están en la tabla `config`.
+La contraseña de aplicación de Gmail va en `correo.json` (al lado del config.json, ignorado por git), nunca en la base ni en config.json.
+
+No hay `.env`. `config.json` es local de cada PC; los parámetros compartidos están en la tabla `config`.
 
 ## Rules
 
@@ -337,6 +342,25 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
 - Editar una OC: lápiz (`botonLapiz`) en la lista y en la ficha → ventana `abrirDialogoEditarOC` (campos de
   `CAMPOS_OC_FORM`, `PUT /api/oc/<n>`); la confirmación se muestra dentro de la ventana y la ficha queda en lectura
   (`resumenDatosOC`). Buscar cierra la ficha abierta. La leyenda del CV solo se muestra en centralizadas.
+- Gmail «NOTIFICACION OC» (`gestor/correo.py`): IMAP con contraseña de aplicación guardada en `correo.json` al lado
+  del config.json de cada PC (`config.cargar_correo` / `guardar_correo`; en .gitignore porque config.json SÍ se versiona;
+  usuario, clave_aplicacion, asunto, minutos, revisar_solo; `PUT /api/correo/config` nunca la devuelve).
+  Solo lectura: `select(readonly=True)` y `BODY.PEEK`. `correo.revisar` (sin red dentro de transacciones) busca por
+  asunto en los últimos `dias_atras` días, salta los Message-ID ya registrados, guarda cada PDF en `<carpeta de la
+  base>/correo_oc/<sha256[:24]>.pdf` y lo registra en `correo_adjunto` (`negocio.registrar_adjuntos_correo`: mail sin PDF
+  → ILEGIBLE, mismo PDF ya recibido → DESCARTADO, así no se vuelve a bajar). Hilo `server.programar_correo` (desde
+  `app.py`) cada `minutos`; «Buscar mails ahora» → `POST /api/correo/revisar`. La bandeja de Órdenes de compra
+  (`pintarBandejaCorreo`) manda los PDF a la misma cola «Confirmar datos (i/n)» (`leerColaPdf`, ítems con `correoId`):
+  las rutas `/api/oc/pdf` y `/api/oc/<n>/pdf` aceptan el campo `correo_adjunto` en lugar del archivo, y
+  `desde-pdf` / `pdf/aplicar` con `correo_adjunto` lo marcan PROCESADO (`negocio._procesar_adjunto`). Alerta de Inicio
+  `oc_por_correo` y contador `oc-correo` en el menú.
+- Área a cargo de la OC: `oc_pdf.contactos_entrega` lee «CONTACTO(S) DE ENTREGA» (rótulos «NOMBRE Y APELLIDO:» y
+  «CORREO ELECTRÓNICO:»; si no hay, los correos del apartado) → `leido.contactos_entrega`; al crear o aplicar el PDF se
+  guardan en `oc_area.contactos` (`_guardar_contactos_oc`). El área se calcula al leer (`area_de_contactos`: primero
+  correo, después nombre con todas sus palabras) contra el parámetro `areas_responsables` (sembrado con Mantenimiento;
+  se edita en Configuración), así un cambio de responsables rige para todas. `area_manual` la fija a mano («Sin área»
+  la saca; "" vuelve a la automática; `PUT /api/oc/<n>/area`). `listar_oc(area=)` filtra; `ficha_oc` trae `area` y
+  `areas_disponibles`. Las tablas `oc_area` y `correo_adjunto` están en `db.ESQUEMA_SEGUIMIENTO`.
 - Todo archivo nuevo de `web/` se sirve solo si está en `server.ESTATICOS` (lista blanca); nunca desde internet.
 - Pantallas agregadas después del blueprint (Tablas, Ayuda, Proveedores, Comunicaciones) se escriben
   `<section aria-labelledby=… id="pantalla-…">`: la prueba de la raíz cuenta las 8 originales.

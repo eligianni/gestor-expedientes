@@ -265,7 +265,10 @@ async function cargarInicio() {
 function itemAlerta(alerta) {
   const [icono, palabra] = URGENCIAS[alerta.urgencia] || ["●", "Para mirar"];
   const acciones = [];
-  if (alerta.tipo === "comunes_de_centralizadas") {
+  if (alerta.tipo === "oc_por_correo") {
+    acciones.push(el("button", { type: "button", clase: "secundario", texto: "Revisar OC del mail",
+      onclick: () => { ocEstado.ficha = null; mostrarPantalla("pantalla-oc", true); } }));
+  } else if (alerta.tipo === "comunes_de_centralizadas") {
     acciones.push(el("button", { type: "button", clase: "secundario", texto: "Ir a Centralizadas",
       onclick: () => mostrarPantalla("pantalla-centralizadas", true) }));
   } else if (alerta.tipo === "comunicacion_sin_responder") {
@@ -585,7 +588,10 @@ function contenedorOC() {
     for (const p of seccion.querySelectorAll(":scope > p")) p.remove();
     const buscar = entrada("", { id: "oc-buscar", type: "search", placeholder: "N° de OC, SAP, proveedor u objeto" });
     const filtros = el("form", { clase: "panel formulario", id: "oc-filtros", onsubmit: (e) => { e.preventDefault(); cerrarFichaOC(); } },
-      el("div", { clase: "campo" }, el("label", { for: "oc-buscar", texto: "Buscar" }), buscar),
+      el("div", { clase: "grilla-filtros" },
+        el("div", { clase: "campo" }, el("label", { for: "oc-buscar", texto: "Buscar" }), buscar),
+        el("div", { clase: "campo" }, el("label", { for: "oc-area", texto: "Área a cargo" }),
+          Object.assign(selector("", [["", "Todas"]]), { id: "oc-area", onchange: () => cerrarFichaOC() }))),
       casilla("oc-excluidas", "Mostrar también las OC excluidas", false),
       el("div", { clase: "acciones" },
         el("button", { type: "submit", texto: "Buscar" }),
@@ -595,8 +601,10 @@ function contenedorOC() {
       el("input", { type: "file", id: "oc-nueva-archivo", accept: "application/pdf,.pdf", multiple: true, hidden: true,
         "aria-label": "PDF de las OC nuevas (podés elegir varios)",
         onchange: (e) => { const archivos = Array.from(e.target.files); e.target.value = ""; if (archivos.length) procesarPdfsOC(archivos); } }));
-    raiz = el("div", { id: "oc-raiz" }, filtros, el("div", { id: "oc-detalle" }), el("div", { id: "oc-lista" }));
+    raiz = el("div", { id: "oc-raiz" }, filtros, el("div", { id: "oc-correo" }), el("div", { id: "oc-detalle" }),
+      el("div", { id: "oc-lista" }));
     seccion.append(raiz);
+    cargarOpcionesArea();
   }
   return raiz;
 }
@@ -620,10 +628,13 @@ async function listarOC() {
   const texto = document.getElementById("oc-buscar").value.trim();
   if (texto) parametros.set("q", texto);
   if (document.getElementById("oc-excluidas").checked) parametros.set("excluidas", "1");
+  const area = document.getElementById("oc-area").value;
+  if (area) parametros.set("area", area);
+  pintarBandejaCorreo();
   const ocs = await api("GET", "/api/oc?" + parametros.toString());
   if (!ocs) { vaciar(lista); return; }
   if (!ocs.length) {
-    vaciar(lista, el("p", { clase: "texto-suave", texto: texto
+    vaciar(lista, el("p", { clase: "texto-suave", texto: texto || area
       ? "No hay OC que coincidan con la búsqueda."
       : "Todavía no hay OC. Importá un z_compras2 desde la pantalla Importar." }));
     return;
@@ -674,6 +685,7 @@ function observacionesOC(oc) {
   const etiqueta = (texto, tono, titulo) => etiquetas.push(el("span", { clase: "pastilla pastilla-" + tono, texto, title: titulo || null }));
   const faltan = faltantesOC(oc);
   if (faltan.length && !oc.excluida) etiqueta("Acciones pendientes", "pendiente", "Falta cargar " + faltan.join(" y "));
+  if (oc.area) etiqueta(oc.area, "info", "Área a cargo (según el contacto de entrega del PDF)");
   if (oc.centralizada) etiqueta("Centralizada", "violeta", "Compra de Nivel Central");
   if (oc.comodato) etiqueta("Comodato", "info", "Tiene equipo en comodato");
   if (oc.renglones_otro_centro) {
@@ -841,7 +853,7 @@ function pintarFichaOC(ficha) {
     el("div", { clase: "acciones" }, el("button", { type: "button", clase: "secundario", texto: "Volver a la lista", onclick: cerrarFichaOC })),
     cabecera,
     pendiente,
-    resumenDatosOC(oc, ficha.pdf_oc),
+    resumenDatosOC(oc, ficha.pdf_oc, ficha),
     el("h3", { texto: "Renglones" }),
     el("div", { clase: "tabla-desplazable" }, el("table", {},
       el("thead", {}, el("tr", {}, ...encabezadosRenglones.map((t) => el("th", { scope: "col", clase: claseColumna(t), texto: t })))),
@@ -876,6 +888,8 @@ function pintarFichaOC(ficha) {
     : el("p", { clase: "texto-suave", texto: central ? "Todavía no hay validaciones de esta OC." : "Todavía no hay expedientes para esta OC." }));
   vaciar(document.getElementById("oc-detalle"), el("div", { clase: "panel" }, ...partes));
   document.getElementById("oc-lista").hidden = true;
+  const bandeja = document.getElementById("oc-correo");
+  if (bandeja) bandeja.hidden = true;
   for (const [ef, destino] of consumos) pintarConsumoOC(oc.numero, destino, ef);
 }
 
@@ -1228,7 +1242,7 @@ async function aplicarPdfOC(destino, comparacion, alTerminar) {
     .map((r) => [r.pos, r.subrenglones.map(subrenglonPdf)]));
   const ficha = await api("POST", "/api/oc/" + encodeURIComponent(comparacion.oc.numero) + "/pdf/aplicar", {
     version: comparacion.oc.version, archivo: comparacion.archivo || "", leido: comparacion.leido, oc: cambiosOc, renglones,
-    subrenglones });
+    subrenglones, correo_adjunto: comparacion.correo_adjunto || null });
   if (!ficha) { errorAlaVentana(); return false; }
   const cantidad = Object.keys(cambiosOc).length + renglones.length;
   await alTerminar(ficha);
@@ -1257,7 +1271,7 @@ function botonLapiz(etiqueta, alHacerClic) {
 }
 
 /** Datos de la OC en modo lectura (lo demás —GDE del PDF, concepto corto, día de inicio— se ve al editar). */
-function resumenDatosOC(oc, pdf) {
+function resumenDatosOC(oc, pdf, ficha) {
   const fecha = (iso) => (iso ? iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4) : "");
   const dato = (etiqueta, valor, clase) => el("div", { clase: "dato" + (clase ? " " + clase : "") },
     el("dt", { texto: etiqueta }), el("dd", { texto: valor === null || valor === undefined || valor === "" ? "—" : String(valor) }));
@@ -1272,6 +1286,7 @@ function resumenDatosOC(oc, pdf) {
     dato("Expediente de contratación", oc.expediente_contratacion, "dato-mono"),
     dato("PDF de la OC", pdf ? "Cargado el " + formatoFechaHora(pdf.fecha) : "Falta cargarlo"),
     dato("Origen", oc.origen === "MANUAL" ? "Cargada a mano / desde su PDF" : "Importada de SAP" + (oc.cerrada_sap ? " (cerrada en SAP)" : "")));
+  if (ficha && ficha.area) datos.push(datoAreaOC(ficha));
   if (oc.centralizada) datos.push(dato("Leyenda del CV", oc.leyenda_cv, "dato-ancho"));
   if (oc.excluida) datos.push(dato("Excluida", oc.motivo_exclusion || "sí", "dato-ancho"));
   return el("dl", { clase: "datos-oc", "aria-label": "Datos de la OC " + oc.numero }, ...datos);
@@ -1575,6 +1590,149 @@ async function crearOC(evento) {
   listarOC();
 }
 
+// --- Área a cargo de la OC (sale del «Contacto de entrega» del PDF) ---------------------------------------------
+
+async function cargarOpcionesArea() {
+  const datos = await apiSilenciosa("/api/parametros");
+  const control = document.getElementById("oc-area");
+  if (!datos || !control) return;
+  const areas = Object.keys((datos.parametros || {}).areas_responsables || {}).sort();
+  const elegido = control.value;
+  vaciar(control, ...[["", "Todas"], ...areas.map((a) => [a, a]), ["Sin área", "Sin área"]]
+    .map(([v, t]) => el("option", { value: v, texto: t })));
+  control.value = elegido;
+}
+
+/** «Área a cargo» en los datos de la ficha: el área, de dónde sale y un lápiz para cambiarla. */
+function datoAreaOC(ficha) {
+  const info = ficha.area;
+  const contactos = (info.contactos || []).map((c) => [c.nombre, c.correo].filter(Boolean).join(" · ")).join("; ");
+  const origen = info.manual
+    ? "Fijada a mano" + (info.automatica && info.automatica !== info.area ? " (según el PDF: " + info.automatica + ")" : "")
+    : (contactos ? "Según el contacto de entrega del PDF" : "El PDF todavía no se cargó o no trae contacto de entrega");
+  return el("div", { clase: "dato dato-ancho" },
+    el("dt", { texto: "Área a cargo" }),
+    el("dd", {},
+      el("div", { clase: "oc-con-lapiz" },
+        el("span", { texto: info.area || "Sin área" }),
+        botonLapiz("Cambiar el área a cargo de la OC " + ficha.oc.numero, () => abrirDialogoAreaOC(ficha))),
+      el("span", { clase: "texto-suave dato-nota", texto: origen + (contactos ? ". Contacto de entrega: " + contactos : "") })));
+}
+
+function abrirDialogoAreaOC(ficha) {
+  const anterior = document.getElementById("dialogo-area-oc");
+  if (anterior) anterior.remove();
+  const info = ficha.area;
+  const automatica = info.automatica ? "Automática (según el PDF: " + info.automatica + ")" : "Automática (según el PDF: sin área)";
+  const control = selector(info.manual || "", [["", automatica], ...(ficha.areas_disponibles || []).map((a) => [a, a]),
+    ["Sin área", "Sin área"]]);
+  control.id = "area-oc-valor";
+  const dialogo = el("dialog", { id: "dialogo-area-oc", clase: "dialogo dialogo-mediano", "aria-labelledby": "area-oc-titulo" },
+    el("div", { clase: "dialogo-encabezado" },
+      el("h2", { id: "area-oc-titulo", texto: "Área a cargo de la OC " + ficha.oc.numero }),
+      el("p", { clase: "texto-suave", texto: "Normalmente sale sola del contacto de entrega del PDF, comparado con los responsables "
+        + "de cada área (se editan en Configuración). Elegí otra solo si esa no corresponde." })),
+    el("div", { clase: "dialogo-cuerpo" }, campoFormulario("area-oc-valor", "Área", control)),
+    el("div", { clase: "acciones dialogo-acciones" },
+      el("button", { type: "button", texto: "Guardar", onclick: async () => {
+        estado.recargar = () => { dialogo.close(); abrirFichaOC(ficha.oc.numero); };
+        const nueva = await api("PUT", "/api/oc/" + encodeURIComponent(ficha.oc.numero) + "/area",
+          { version: info.version, area: control.value });
+        if (!nueva) { avisoEnDialogo(dialogo, ultimoError()); return; }
+        dialogo.close();
+        ocEstado.ficha = nueva;
+        pintarFichaOC(nueva);
+        mostrarAviso("Área a cargo: " + (nueva.area.area || "sin área") + ".", "exito");
+      } }),
+      el("button", { type: "button", clase: "secundario", texto: "Cancelar", onclick: () => dialogo.close() })));
+  dialogo.addEventListener("close", () => dialogo.remove());
+  document.body.append(dialogo);
+  dialogo.showModal();
+}
+
+// --- Bandeja «OC recibidas por mail» (NOTIFICACION OC en Gmail) -----------------------------------------------
+
+async function pintarBandejaCorreo() {
+  const destino = document.getElementById("oc-correo");
+  if (!destino) return;
+  if (ocEstado.ficha) { destino.hidden = true; return; }
+  const [lista, conf] = [await apiSilenciosa("/api/correo/oc"), await apiSilenciosa("/api/correo/estado")];
+  if (!lista || !conf || ocEstado.ficha) { vaciar(destino); return; }
+  destino.hidden = false;
+  const nuevas = lista.filter((x) => x.estado === "NUEVO");
+  const buscar = el("button", { type: "button", clase: "secundario", texto: "Buscar mails ahora", onclick: async () => {
+    buscar.disabled = true;
+    buscar.textContent = "Buscando…";
+    const resultado = await api("POST", "/api/correo/revisar", {});
+    buscar.disabled = false;
+    if (!resultado) { buscar.textContent = "Buscar mails ahora"; return; }
+    mostrarAviso(resultado.nuevos ? (resultado.nuevos === 1 ? "Llegó 1 OC nueva por mail." : "Llegaron " + resultado.nuevos + " OC nuevas por mail.")
+      : "No hay OC nuevas en el correo.", resultado.nuevos ? "exito" : "aviso");
+    pintarBandejaCorreo();
+    actualizarContadores();
+  } });
+  if (!conf.configurado && !lista.length) {
+    vaciar(destino, el("p", { clase: "texto-suave nota-correo" }, "Las OC que manda Compras por mail («" + conf.asunto
+      + "») pueden llegar solas: ", el("button", { type: "button", clase: "enlace", texto: "configurá el correo",
+      onclick: () => mostrarPantalla("pantalla-configuracion", true) }), "."));
+    return;
+  }
+  const estadoCorreo = conf.error
+    ? el("div", { clase: "mensaje mensaje-error" }, el("p", { texto: "No se pudo leer el correo: " + conf.error }))
+    : el("p", { clase: "texto-suave", texto: conf.configurado
+      ? (conf.ultima_revision ? "Correo revisado por última vez el " + formatoFechaHora(conf.ultima_revision) + ". " : "")
+        + (conf.revisar_solo ? "Se revisa automáticamente cada " + conf.minutos + " minutos." : "Se revisa con el botón «Buscar mails ahora».")
+      : "El correo no está configurado en esta PC." });
+  if (!lista.length) {
+    vaciar(destino, el("div", { clase: "bandeja-correo bandeja-vacia" }, estadoCorreo,
+      conf.configurado ? el("div", { clase: "acciones" }, buscar) : null));
+    return;
+  }
+  const filas = lista.map((x) => {
+    const ver = el("a", { clase: "boton-enlace", href: "/api/correo/adjuntos/" + x.id + "/pdf", target: "_blank", rel: "noopener",
+      texto: "Ver PDF", "aria-label": "Ver el PDF " + (x.archivo || "") });
+    const descartar = el("button", { type: "button", clase: "secundario", texto: "Descartar", "aria-label": "Descartar " + (x.archivo || "el mail"),
+      onclick: async () => {
+        const hecho = await api("POST", "/api/correo/adjuntos/" + x.id + "/estado", { version: x.version, estado: "DESCARTADO" });
+        if (!hecho) return;
+        mostrarAviso("Descartado de la bandeja (el mail sigue en el correo).", "exito");
+        pintarBandejaCorreo();
+        actualizarContadores();
+      } });
+    const revisar = x.estado === "NUEVO" ? el("button", { type: "button", texto: x.oc_existe ? "Comparar" : "Revisar y crear",
+      onclick: () => revisarAdjuntos([x]) }) : null;
+    const situacion = x.estado === "ILEGIBLE"
+      ? el("span", { clase: "pastilla pastilla-error", texto: "No se pudo leer", title: x.detalle })
+      : (x.oc_existe
+        ? el("span", { clase: "pastilla pastilla-" + (x.pdf_cargado ? "neutra" : "info"), texto: x.pdf_cargado ? "Ya está, con PDF" : "Ya está, sin PDF" })
+        : el("span", { clase: "pastilla pastilla-exito", texto: "OC nueva" }));
+    return el("tr", {},
+      el("td", { clase: "sin-corte", texto: fechaCorta(x.fecha_mail) || "—" }),
+      el("td", { texto: x.numero_oc || "—" }),
+      el("td", { clase: "izq" }, x.razon_social || x.asunto || "—",
+        x.estado === "ILEGIBLE" && x.detalle ? el("span", { clase: "texto-suave dato-nota", texto: x.detalle }) : null),
+      el("td", {}, situacion),
+      el("td", {}, el("div", { clase: "acciones acciones-celda" }, revisar, x.ruta ? ver : null, descartar)));
+  });
+  vaciar(destino, el("div", { clase: "panel bandeja-correo" },
+    el("div", { clase: "bandeja-encabezado" },
+      el("h2", { clase: "titulo-chico", texto: "OC recibidas por mail (" + lista.length + ")" }),
+      el("div", { clase: "acciones" },
+        nuevas.length > 1 ? el("button", { type: "button", texto: "Revisar las " + nuevas.length, onclick: () => revisarAdjuntos(nuevas) }) : null,
+        conf.configurado ? buscar : null)),
+    estadoCorreo,
+    el("div", { clase: "tabla-desplazable" }, el("table", { clase: "tabla-lista" },
+      el("thead", {}, el("tr", {}, ...[["Mail"], ["OC"], ["Proveedor / asunto", "izq"], ["Situación"], [""]]
+        .map(([t, c]) => el("th", { scope: "col", clase: c || null, texto: t })))),
+      el("tbody", {}, ...filas)))));
+}
+
+/** Abre la misma ventana de «Nueva OC» («Confirmar datos (i/n)») con los PDF bajados del mail. */
+async function revisarAdjuntos(adjuntos) {
+  limpiarAvisos();
+  await leerColaPdf(adjuntos.map((x) => ({ tipo: "leyendo", archivo: x.archivo || "OC " + x.numero_oc, correoId: x.id })));
+}
+
 // --- Nueva OC desde su PDF: se lee el PDF y se confirman los datos en una ventana ------------------------------
 
 // --- Revisión de PDF de OC en una ventana: una o varias, «Confirmar datos (2/5)» ---------------------------------
@@ -1585,21 +1743,30 @@ const colaPdf = { items: [], i: 0, dialogo: null, alTerminar: null };
 /** Lee los PDF elegidos en «Nueva OC» y abre la ventana para revisarlos uno por uno. */
 async function procesarPdfsOC(archivos) {
   limpiarAvisos();
-  const items = archivos.map((f) => ({ tipo: "leyendo", archivo: f.name, file: f }));
-  abrirColaPdf(items, null);
+  await leerColaPdf(archivos.map((f) => ({ tipo: "leyendo", archivo: f.name, file: f })));
+}
+
+/** Formulario con el PDF del ítem: el archivo elegido o el adjunto guardado de un mail («OC recibidas por mail»). */
+function formularioPdfItem(item) {
+  const datos = new FormData();
+  if (item.file) datos.append("archivo", item.file, item.file.name);
+  else datos.append("correo_adjunto", String(item.correoId));
+  return datos;
+}
+
+async function leerColaPdf(items, alTerminar) {
+  abrirColaPdf(items, alTerminar || null);
   for (let n = 0; n < items.length; n++) {
     const item = items[n];
     if (colaPdf.dialogo) pintarLeyendo(n + 1, items.length, item.archivo);
-    const datos = new FormData();
-    datos.append("archivo", item.file, item.file.name);
-    const respuesta = await api("POST", "/api/oc/pdf", datos);
+    const respuesta = await api("POST", "/api/oc/pdf", formularioPdfItem(item));
     if (!respuesta) { Object.assign(item, { tipo: "error", error: ultimoError() }); continue; }
     if (!respuesta.existe) { Object.assign(item, { tipo: "nueva", leido: respuesta.leido }); continue; }
-    const otra = new FormData();
-    otra.append("archivo", item.file, item.file.name);
-    const comparacion = await api("POST", "/api/oc/" + encodeURIComponent(respuesta.leido.numero) + "/pdf", otra);
-    if (comparacion) Object.assign(item, { tipo: "comparar", comparacion });
-    else Object.assign(item, { tipo: "error", error: ultimoError() });
+    const comparacion = await api("POST", "/api/oc/" + encodeURIComponent(respuesta.leido.numero) + "/pdf", formularioPdfItem(item));
+    if (comparacion) {
+      if (item.correoId) comparacion.correo_adjunto = item.correoId;
+      Object.assign(item, { tipo: "comparar", comparacion });
+    } else Object.assign(item, { tipo: "error", error: ultimoError() });
   }
   limpiarAvisos();
   if (colaPdf.dialogo) mostrarItemCola();
@@ -1626,6 +1793,7 @@ function abrirColaPdf(items, alTerminar) {
     dialogo.remove();
     if (colaPdf.dialogo === dialogo) colaPdf.dialogo = null;
     const hubo = items.some((x) => x.resultado === "creada" || x.resultado === "actualizada");
+    if (hubo && items.some((x) => x.correoId)) { pintarBandejaCorreo(); actualizarContadores(); }
     if (hubo && !alTerminar && document.getElementById("oc-lista")) {
       const creadas = items.filter((x) => x.resultado === "creada");
       if (items.length === 1 && creadas.length === 1) abrirFichaOC(creadas[0].leido.numero);
@@ -1694,7 +1862,7 @@ function mostrarItemCola() {
     const crear = el("button", { type: "button", texto: items.length > 1 && i < items.length - 1 ? "Crear OC y seguir" : "Crear OC",
       onclick: async () => {
         crear.disabled = true;
-        const ficha = await crearNuevaOC(dialogo, leido, item.archivo);
+        const ficha = await crearNuevaOC(dialogo, leido, item.archivo, item.correoId);
         crear.disabled = false;
         if (ficha) siguienteDeCola("creada");
       } });
@@ -1816,7 +1984,7 @@ function formularioNuevaOC(leido) {
 }
 
 /** Crea la OC con lo confirmado en la ventana; devuelve la ficha o null (el error queda en la ventana). */
-async function crearNuevaOC(dialogo, leido, archivo) {
+async function crearNuevaOC(dialogo, leido, archivo, correoId) {
   const valor = (id) => document.getElementById("noc-" + id).value.trim();
   const renglones = [];
   for (const fila of dialogo.querySelectorAll("tbody tr")) {
@@ -1852,7 +2020,8 @@ async function crearNuevaOC(dialogo, leido, archivo) {
   const cabecera = Object.fromEntries(Object.entries(leido).filter(([k]) => k !== "renglones" && k !== "avisos"));
   const subrenglones = Object.fromEntries((leido.renglones || []).filter((r) => (r.subrenglones || []).length)
     .map((r) => [r.pos, r.subrenglones.map(subrenglonPdf)]));
-  const ficha = await api("POST", "/api/oc/desde-pdf", { oc: datos, archivo: archivo || "", leido: cabecera, subrenglones });
+  const ficha = await api("POST", "/api/oc/desde-pdf", { oc: datos, archivo: archivo || "", leido: cabecera, subrenglones,
+    correo_adjunto: correoId || null });
   if (!ficha) { errorAlaVentana(); return null; }
   limpiarAvisos();
   return ficha;
@@ -4952,7 +5121,139 @@ async function cargarConfiguracion() {
         Object.assign({ autocomplete: "off" }, campo.tipo === "entero" ? { inputmode: "numeric", clase: "entrada-corta" } : {})),
       campo.ayuda)),
     el("div", { clase: "acciones" }, el("button", { type: "submit", texto: "Guardar parámetros" })));
-  vaciar(contenedor, pc, copia, parametros);
+  vaciar(contenedor, pc, copia, panelCorreo(), panelAreas(datos.parametros, datos.versiones), parametros);
+  pintarEstadoCorreo();
+}
+
+// --- Configuración: correo (Gmail) de esta PC ----------------------------------------------------------------
+
+function panelCorreo() {
+  return el("form", { clase: "panel formulario", id: "conf-correo", novalidate: true, onsubmit: guardarCorreo },
+    el("h2", { clase: "titulo-chico", texto: "Correo para las «NOTIFICACION OC» (Gmail, esta PC)" }),
+    el("p", { clase: "texto-suave", texto: "El programa lee el correo (sin borrar, mover ni marcar nada como leído), baja los PDF "
+      + "de las OC que manda Compras y los deja en «OC recibidas por mail» de Órdenes de compra para confirmarlos. "
+      + "La contraseña se guarda solo en esta PC, no en la base compartida." }),
+    el("div", { id: "conf-correo-estado", "aria-live": "polite" }),
+    el("div", { clase: "grilla-dialogo" },
+      campoFormulario("conf-correo-usuario", "Cuenta de Gmail", entrada("", { type: "email", autocomplete: "off", placeholder: "nombre@gmail.com" })),
+      campoFormulario("conf-correo-clave", "Contraseña de aplicación", entrada("", { type: "password", autocomplete: "new-password" }),
+        "16 letras que da Google en «Contraseñas de aplicaciones» (hace falta la verificación en dos pasos). Vacía = no cambia.")),
+    el("div", { clase: "grilla-dialogo" },
+      campoFormulario("conf-correo-asunto", "Asunto de los mails", entrada("NOTIFICACION OC", { autocomplete: "off" })),
+      campoFormulario("conf-correo-minutos", "Revisar cada (minutos)", entrada("15", { inputmode: "numeric", clase: "entrada-corta" }))),
+    casilla("conf-correo-solo", "Revisar el correo automáticamente cada tantos minutos (mientras el programa está abierto)", true),
+    el("div", { clase: "acciones" },
+      el("button", { type: "submit", texto: "Guardar correo" }),
+      el("button", { type: "button", clase: "secundario", texto: "Probar ahora", onclick: probarCorreo }),
+      el("a", { clase: "boton-enlace", href: "https://myaccount.google.com/apppasswords", target: "_blank", rel: "noopener",
+        texto: "Crear la contraseña de aplicación" })));
+}
+
+async function pintarEstadoCorreo(conf) {
+  conf = conf || await api("GET", "/api/correo/estado");
+  const caja = document.getElementById("conf-correo-estado");
+  if (!conf || !caja) return;
+  document.getElementById("conf-correo-usuario").value = conf.usuario || "";
+  document.getElementById("conf-correo-asunto").value = conf.asunto || "NOTIFICACION OC";
+  document.getElementById("conf-correo-minutos").value = String(conf.minutos || 15);
+  document.getElementById("conf-correo-solo").checked = conf.revisar_solo !== false;
+  document.getElementById("conf-correo-clave").placeholder = conf.configurado ? "Guardada (escribí otra para cambiarla)" : "";
+  vaciar(caja, conf.error
+    ? el("div", { clase: "mensaje mensaje-error" }, el("p", { texto: conf.error }))
+    : el("p", { clase: conf.configurado ? "texto-exito" : "texto-suave", texto: conf.configurado
+      ? "Configurado." + (conf.ultima_revision ? " Última revisión: " + formatoFechaHora(conf.ultima_revision) + "." : "")
+        + " Los PDF se guardan en " + conf.carpeta + "."
+      : "Todavía no está configurado." }));
+}
+
+async function guardarCorreo(evento) {
+  evento.preventDefault();
+  limpiarAvisos();
+  const valor = (id) => document.getElementById(id).value.trim();
+  const conf = await api("PUT", "/api/correo/config", { usuario: valor("conf-correo-usuario"), clave_aplicacion: valor("conf-correo-clave"),
+    asunto: valor("conf-correo-asunto"), minutos: valor("conf-correo-minutos"),
+    revisar_solo: document.getElementById("conf-correo-solo").checked });
+  if (!conf) return;
+  document.getElementById("conf-correo-clave").value = "";
+  pintarEstadoCorreo(conf);
+  mostrarAviso(conf.configurado ? "Correo guardado. Usá «Probar ahora» para revisar que entre." : "Correo desactivado en esta PC.", "exito");
+}
+
+async function probarCorreo() {
+  limpiarAvisos();
+  const resultado = await api("POST", "/api/correo/revisar", {});
+  pintarEstadoCorreo();
+  if (!resultado) return;
+  mostrarAviso("El correo funciona: " + resultado.mensajes + (resultado.mensajes === 1 ? " mail nuevo" : " mails nuevos") + " con «"
+    + valorAsunto() + "», " + resultado.nuevos + (resultado.nuevos === 1 ? " OC para revisar." : " OC para revisar."), "exito");
+  actualizarContadores();
+}
+
+function valorAsunto() {
+  const campo = document.getElementById("conf-correo-asunto");
+  return campo ? campo.value.trim() : "NOTIFICACION OC";
+}
+
+// --- Configuración: responsables de cada área (el área a cargo de la OC sale del contacto de entrega) -----------
+
+function textoResponsables(lista) {
+  return (lista || []).map((r) => [r.nombre, r.correo].filter(Boolean).join("; ")).join("\n");
+}
+
+function panelAreas(parametros, versiones) {
+  const areas = parametros.areas_responsables || {};
+  const bloques = Object.keys(areas).sort().map((area, k) => {
+    const texto = el("textarea", { id: "conf-area-" + k, rows: "6", clase: "texto-normal", "data-area": area });
+    texto.value = textoResponsables(areas[area]);
+    return campoFormulario("conf-area-" + k, "Responsables de " + area, texto,
+      "Uno por renglón: «Nombre Apellido; correo». Dejalo vacío para quitar el área.");
+  });
+  const nueva = entrada("", { id: "conf-area-nueva", autocomplete: "off", placeholder: "Por ejemplo: Farmacia" });
+  const nuevaLista = el("textarea", { id: "conf-area-nueva-lista", rows: "3", clase: "texto-normal" });
+  return el("form", { clase: "panel formulario", id: "conf-areas", novalidate: true, onsubmit: (e) => guardarAreas(e, versiones) },
+    el("h2", { clase: "titulo-chico", texto: "Áreas a cargo de las OC (valen para las dos PC)" }),
+    el("p", { clase: "texto-suave", texto: "El área de cada OC sale del «Contacto de entrega» de su PDF: si coincide el correo (o, si no, "
+      + "el nombre) con un responsable de la lista, la OC es de esa área." }),
+    ...bloques,
+    el("div", { clase: "grilla-dialogo" },
+      campoFormulario("conf-area-nueva", "Agregar un área", nueva),
+      campoFormulario("conf-area-nueva-lista", "Sus responsables", nuevaLista, "Uno por renglón: «Nombre Apellido; correo».")),
+    el("div", { clase: "acciones" }, el("button", { type: "submit", texto: "Guardar áreas" })));
+}
+
+function leerResponsables(texto) {
+  const lista = [];
+  for (const renglon of texto.split("\n")) {
+    const partes = renglon.split(/[;,\t]/).map((x) => x.trim()).filter(Boolean);
+    if (!partes.length) continue;
+    const correo = partes.find((x) => x.includes("@")) || "";
+    const nombre = partes.filter((x) => x !== correo).join(" ");
+    lista.push({ nombre, correo: correo.toLowerCase() });
+  }
+  return lista;
+}
+
+async function guardarAreas(evento, versiones) {
+  evento.preventDefault();
+  limpiarAvisos();
+  const areas = {};
+  for (const texto of document.querySelectorAll("#conf-areas textarea[data-area]")) {
+    const lista = leerResponsables(texto.value);
+    if (lista.length) areas[texto.dataset.area] = lista;
+  }
+  const nueva = document.getElementById("conf-area-nueva").value.trim();
+  if (nueva) {
+    const lista = leerResponsables(document.getElementById("conf-area-nueva-lista").value);
+    if (!lista.length) { mostrarAviso("Escribí al menos un responsable para el área " + nueva + ".", "error"); return; }
+    areas[nueva] = (areas[nueva] || []).concat(lista);
+  }
+  const datos = await api("PUT", "/api/parametros", { clave: "areas_responsables", valor: areas,
+    version: (confEstado.versiones || versiones).areas_responsables });
+  if (!datos) return;
+  confEstado.parametros = datos.parametros;
+  confEstado.versiones = datos.versiones;
+  mostrarAviso("Áreas guardadas.", "exito");
+  cargarConfiguracion();
 }
 
 async function guardarConfigLocal(evento) {
@@ -5974,6 +6275,10 @@ async function actualizarContadores() {
   };
   if (alertas) poner("inicio", alertas.filter((a) => a.urgencia === 1).length);
   if (pendientes) poner("comunicaciones", pendientes.length);
+  if (alertas) {
+    const correo = alertas.find((a) => a.tipo === "oc_por_correo");
+    poner("oc-correo", correo ? Number(correo.mensaje.split(" ")[0]) || 0 : 0);
+  }
 }
 
 /** Pedido GET que no muestra errores (para los contadores del menú). */
