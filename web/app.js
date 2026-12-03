@@ -4242,17 +4242,22 @@ async function pintarPasoFacturaSap() {
   } else {
     if (f.aviso_largo) partes.push(avisoFalta(f.aviso_largo));
     if (f.falta_fecha_sii) partes.push(avisoFalta(f.falta_fecha_sii));
+    // En el orden de la planilla de carga en SAP (igual que la hoja «Factura SAP» del Excel de la entrega).
+    const exp = expEstado.exp;
+    const factura = exp.datos.factura || {};
     partes.push(tablaCopiar([
-      filaCopiar("Expediente", f.expediente),
-      filaCopiar("Fecha de documento", f.fecha_documento),
-      filaCopiar("Fecha de contabilización", f.fecha_contabilizacion),
-      filaCopiar("Importe", f.importe),
-      filaCopiar("Texto (" + f.largo_texto + " caracteres)", f.texto),
+      filaCopiar("Proveedor", exp.razon_social || ""),
+      filaCopiar("Fecha doc.", f.fecha_documento),
+      filaCopiar("N° de factura", (factura.numero || exp.factura || "").replace(/[\s-]/g, "").toUpperCase()),
+      filaCopiar("Fecha contab.", f.fecha_contabilizacion),
+      filaCopiar("Importe SAP", importeSap(factura.centavos)),
+      filaCopiar("Txt. datos básicos (" + f.largo_texto + " caracteres)", f.texto),
+      filaCopiar("OC", exp.oc || ""),
       filaCopiar("Asignación", f.asignacion),
       filaCopiar("Txt. cabecera (al ingresar)", f.txt_cabecera_ingreso),
       filaCopiar("Txt. cabecera (después, en lugar de los ceros)", f.txt_cabecera),
-      filaCopiar("Clase", f.clase),
-      filaCopiar("Texto breve", f.texto_breve)]));
+      filaCopiar("Tipo doc.", f.clase),
+      filaCopiar("EE", f.expediente)]));
   }
   partes.push(marcaHecho("factura_sap", tramite.factura_sap, "Marcar factura ingresada en SAP", "Factura ingresada en SAP"));
   vaciar(contenedor, ...partes);
@@ -4734,7 +4739,7 @@ function celdaFirma(numero, aLaFirma) {
   return aLaFirma ? el("span", { clase: "pastilla pastilla-violeta", texto: "A la firma" }) : ifCorto("");
 }
 
-const COLUMNAS_IF = [["factura", "IF factura"], ["sii", "IF SII"], ["remitos", "RM remitos"], ["cv", "IF CV"], ["vale_hoja", "IF vale / hoja"],
+const COLUMNAS_IF = [["oc_pdf", "IF OC"], ["factura", "IF factura"], ["sii", "IF SII"], ["remitos", "RM remitos"], ["cv", "IF CV"], ["vale_hoja", "IF vale / hoja"],
   ["autorizacion", "IF autoriz."], ["contabilizacion", "IF contab."], ["aclaraciones", "Aclar."]];
 const NOMBRES_IF = { factura: "factura", sii: "carga en SII", remitos: "remitos", remito_equipo: "remito del equipo",
   cv: "certificado de validación", vale_hoja: "vale / hoja de entrada", autorizacion: "autorización de pago",
@@ -4858,7 +4863,8 @@ function tablaIfEntrega(entrega, abierta) {
             texto: (gde.aclaraciones || []).length ? String(gde.aclaraciones.length) : "—" })
           : clave === "cv" ? celdaFirma(gde.cv, (x.tramite || {}).cv_en_firma)
             : clave === "autorizacion" ? celdaFirma(gde.autorizacion, x.estado === "EN_FIRMA")
-              : ifCorto(gde[clave]))),
+              : clave === "oc_pdf" ? ifCorto(x.if_oc)
+                : ifCorto(gde[clave]))),
       el("td", {}, el("span", { clase: "pastilla pastilla-" + (TONO_ESTADO[x.estado] || "neutra"), texto: ESTADOS_TEXTO[x.estado] || x.estado })),
       el("td", {}, celdaPase(x)),
       el("td", {}, botonLapiz("Cargar los IF del expediente " + x.id, () => { entEstado.editando = editando ? null : x.id; abrirEntrega(entEstado.abierta); }),
@@ -4877,6 +4883,7 @@ function editorIf(x) {
   const gde = x.gde || {};
   const id = (clave) => "eif-" + x.id + "-" + clave;
   const campos = [
+    entradaGde(id("oc_pdf"), "PDF de la OC (vacío = el de la ficha de la OC)", gde.oc_pdf || ""),
     entradaGde(id("factura"), "Factura", gde.factura),
     entradaGde(id("sii"), "Carga en SII", gde.sii),
     x.remitos.length ? entradaGde(id("remitos"), "Remitos (RM" + (x.remitos.length > 1 ? ", uno para los " + x.remitos.length : "") + ")",
@@ -4892,7 +4899,7 @@ function editorIf(x) {
     e.preventDefault();
     const valor = (clave) => (document.getElementById(id(clave)) || { value: "" }).value.trim();
     const nuevo = {};
-    for (const clave of ["factura", "sii", "cv", "vale_hoja", "autorizacion", "contabilizacion"]) nuevo[clave] = valor(clave);
+    for (const clave of ["oc_pdf", "factura", "sii", "cv", "vale_hoja", "autorizacion", "contabilizacion"]) nuevo[clave] = valor(clave);
     if (x.remito_equipo) nuevo.remito_equipo = valor("remito_equipo");
     nuevo.remitos = remitosConRm(x.remitos, valor("remitos"));
     nuevo.aclaraciones = aclaraciones.leer();
@@ -4910,6 +4917,13 @@ function pastillaFacturaSap(tramite) {
   if (!tramite.factura_sap_doc) return el("span", { clase: "pastilla pastilla-neutra", texto: "Sin ingresar" });
   return tramite.factura_sap_estado === "DEFINITIVA" ? el("span", { clase: "pastilla pastilla-exito", texto: "Definitiva" })
     : el("span", { clase: "pastilla pastilla-aviso", texto: "Preliminar" });
+}
+
+/** Importe como se tipea en SAP: sin separador de miles y con punto decimal (9905840.00). */
+function importeSap(centavos) {
+  if (!Number.isInteger(centavos)) return "";
+  const positivo = Math.abs(centavos);
+  return (centavos < 0 ? "-" : "") + Math.floor(positivo / 100) + "." + String(positivo % 100).padStart(2, "0");
 }
 
 function tablaFacturaSap(entrega) {
@@ -4952,12 +4966,15 @@ function tablaFacturaSap(entrega) {
       const f = x.factura_sap;
       cuerpo.append(el("tr", { clase: "fila-edicion" }, el("td", { colspan: String(columnas.length) },
         f && f.falta_fecha_sii ? avisoFalta(f.falta_fecha_sii) : null, f
-        ? tablaCopiar([filaCopiar("Expediente", f.expediente), filaCopiar("Fecha de documento", f.fecha_documento),
-          filaCopiar("Fecha de contabilización", f.fecha_contabilizacion), filaCopiar("Importe", f.importe),
-          filaCopiar("Texto (" + f.largo_texto + " caracteres)", f.texto), filaCopiar("Asignación", f.asignacion),
+        // En el orden de la planilla de carga en SAP (igual que la hoja «Factura SAP» del Excel).
+        ? tablaCopiar([filaCopiar("Proveedor", x.razon_social || ""), filaCopiar("Fecha doc.", f.fecha_documento),
+          filaCopiar("N° de factura", x.factura || ""), filaCopiar("Fecha contab.", f.fecha_contabilizacion),
+          filaCopiar("Importe SAP", importeSap(x.importe_centavos)),
+          filaCopiar("Txt. datos básicos (" + f.largo_texto + " caracteres)", f.texto), filaCopiar("OC", x.oc || ""),
+          filaCopiar("Asignación", f.asignacion),
           filaCopiar("Txt. cabecera (al ingresar)", f.txt_cabecera_ingreso),
           filaCopiar("Txt. cabecera (después, en lugar de los ceros)", f.txt_cabecera),
-          filaCopiar("Clase", f.clase), filaCopiar("Texto breve", f.texto_breve)])
+          filaCopiar("Tipo doc.", f.clase), filaCopiar("EE", f.expediente)])
         : avisoFalta(x.factura_sap_error || "Faltan datos para la factura en SAP."))));
     }
   }
