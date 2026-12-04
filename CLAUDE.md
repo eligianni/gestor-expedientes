@@ -352,7 +352,7 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
 - Consumo a mano: meses ya facturados sin remitos → `datos.consumo_manual` del expediente
   (`negocio.guardar_consumo_manual`, `PUT /api/expedientes/<id>/consumo-manual`); `cantidades_del_expediente` lo usa solo
   si los remitos no tienen cantidades. La ficha de la OC muestra el consumo como tabla (renglón × período).
-- Editar una OC: lápiz (`botonLapiz`) en la lista y en la ficha → ventana `abrirDialogoEditarOC` (campos de
+- Editar una OC: lápiz (`botonLapiz`) en la ficha (la lista ya no tiene botones en las filas) → ventana `abrirDialogoEditarOC` (campos de
   `CAMPOS_OC_FORM`, `PUT /api/oc/<n>`); la confirmación se muestra dentro de la ventana y la ficha queda en lectura
   (`resumenDatosOC`). Buscar cierra la ficha abierta. La leyenda del CV solo se muestra en centralizadas.
 - Gmail «NOTIFICACION OC» (`gestor/correo.py`): IMAP con contraseña de aplicación guardada en `correo.json` al lado
@@ -374,6 +374,7 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   se edita en Configuración), así un cambio de responsables rige para todas. `area_manual` la fija a mano («Sin área»
   la saca; "" vuelve a la automática; `PUT /api/oc/<n>/area`). `listar_oc(area=)` filtra; `ficha_oc` trae `area` y
   `areas_disponibles`. Las tablas `oc_area` y `correo_adjunto` están en `db.ESQUEMA_SEGUIMIENTO`.
+- Listas unificadas (Expedientes, OC, Entregas, Proveedores, Comunicaciones; Centralizadas comparte la cabecera): `<header class="cabecera-pantalla">` en `index.html` (h1, descripción y acción principal: «+ Nuevo expediente», «Nueva OC (PDF)», «+ Nueva entrega» abre `abrirDialogoNuevaEntrega`, «+ Nueva comunicación» → `nuevaComunicacionGeneral`), filtros en una fila (`.filtros-lista`), `barraLista` (vistas con cuenta, cantidad y exportes) y `tablaLista` / `filaLista` / `celdaPrincipal` (filas de 56px, «N° 6 · PROVEEDOR» u «OC 4500… · PROVEEDOR», en Entregas solo el N°; la fila entera abre y termina en «›»; sin botones adentro). Vistas de OC en `VISTAS_OC` (vigentes, acciones pendientes, por vencer a 60 días, todas); los filtros de texto y tipo que no tiene la API se aplican en el navegador (`normalizarBusqueda`). Con un registro abierto la sección lleva `con-ficha` (`modoFicha`): la cabecera queda solo con el título. Arriba de todo, `.barra-arriba`: «‹ Atrás» (`irAtras`, pila `historial` de `lugarActual`: pantalla + expediente/OC/entrega/proveedor abiertos; cada apertura o cierre llama a `notarLugar`; también Alt ←) y «☰ Ocultar menú» (`alternarMenu`, `body.sin-menu`, Ctrl B, recordado en localStorage). El ítem del menú de la pantalla actual va en azul con una rayita a la izquierda.
 - Todo archivo nuevo de `web/` se sirve solo si está en `server.ESTATICOS` (lista blanca); nunca desde internet.
 - Pantallas agregadas después del blueprint (Tablas, Ayuda, Proveedores, Comunicaciones) se escriben
   `<section aria-labelledby=… id="pantalla-…">`: la prueba de la raíz cuenta las 8 originales.

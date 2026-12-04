@@ -50,9 +50,12 @@ Lo que ya salió en una entrega queda Cerrado (o Enviado si no está contabiliza
 Pendiente, y los remitos de 2026 sin entrega quedan en Borrador. La tabla «No se importan» dice qué falta (por ejemplo,
 una OC que no está: importar antes el z_compras2). Se puede repetir: lo ya migrado no se duplica.
 
+Las listas se usan igual: arriba la acción principal (**+ Nuevo expediente**…), filtros, vistas y la tabla; la fila entera
+abre el registro. **‹ Atrás** (Alt ←) vuelve a donde estabas y **☰ Ocultar menú** (Ctrl B) da todo el ancho a la tabla.
+
 1. **Importar** el reporte de OC (Excel de SAP) en Importar. Las OC nuevas aparecen en Órdenes de compra.
-2. **PDF de la OC** (una vez por OC, antes de validar). Una OC nueva: **Órdenes de compra → Nueva OC**, elegir el PDF,
-   revisar los datos en la ventana y **Crear OC**. Una OC que ya está: en su ficha, o con el lápiz de edición de la OC, subir el PDF
+2. **PDF de la OC** (una vez por OC, antes de validar). Una OC nueva: **Órdenes de compra → Nueva OC (PDF)**, elegir el PDF,
+   revisar los datos en la ventana y **Crear OC**. Una OC que ya está: en su ficha (o con su lápiz de edición), subir el PDF
    digital de la OC (el firmado en GDE) y tocar **Leer y comparar**. El programa toma de ahí el objeto de la contratación,
    el N° GDE del PDF, la CA, la vigencia y, por renglón, la cantidad, la unidad, el precio y los subrenglones (por ejemplo
    1 UP = 3 MES × $ 1.224.990,00), que el reporte de SAP suele traer mal. Muestra lo que cambia y solo se aplica lo
