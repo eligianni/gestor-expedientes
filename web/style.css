@@ -549,6 +549,7 @@ th.izq .orden-columna { justify-content: flex-start; text-align: left; }
 
 /* Filas que abren algo al hacer clic (expedientes de la OC) */
 tr.fila-clic { cursor: pointer; }
+.copiable { user-select: all; cursor: text; }
 tr.fila-clic:hover td { background: var(--primario-suave); }
 
 /* Paso 3: una sola tabla para corroborar factura, SII y lo que debe ser */

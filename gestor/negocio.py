@@ -365,8 +365,23 @@ def actualizar_oc(con, numero, version, cambios):
         actual = _leer_oc(con, numero)
         _validar_vigencia(validos.get("vig_desde", actual["vig_desde"]), validos.get("vig_hasta", actual["vig_hasta"]))
         validos["campos_manuales"] = _con_manuales(actual, [c for c in validos if c != "campos_manuales"])
-        db.actualizar_con_version(con, "oc", {"numero": actual["numero"]}, version, validos)
+        nueva = db.actualizar_con_version(con, "oc", {"numero": actual["numero"]}, version, validos)
+        if nueva.get("centralizada"):
+            _recalcular_periodos_centralizada(con, nueva)
     return ficha_oc(con, numero)
+
+
+def _recalcular_periodos_centralizada(con, oc):
+    """Ajusta las fechas de las validaciones de la OC a su regla de períodos (al cambiar el día de inicio, la vigencia
+    o «períodos desde el día de inicio»). Las que quedan fuera de la vigencia no se tocan. Va dentro de la transacción."""
+    for fila in con.execute("SELECT id, periodo, periodo_desde, periodo_hasta, version FROM expediente WHERE oc = ? "
+                            "AND tipo = 'CENTRALIZADA' AND estado <> 'ANULADO' AND periodo IS NOT NULL AND periodo <> ''",
+                            (oc["numero"],)).fetchall():
+        desde, hasta = limites_centralizada(oc, fila["periodo"])
+        if desde > hasta or (util.iso(desde), util.iso(hasta)) == (fila["periodo_desde"], fila["periodo_hasta"]):
+            continue
+        db.actualizar_con_version(con, "expediente", {"id": fila["id"]}, fila["version"],
+                                  {"periodo_desde": util.iso(desde), "periodo_hasta": util.iso(hasta), "periodo_manual": 1})
 
 
 def _renglon_desde_datos(numero, datos, pos_por_defecto):
@@ -932,6 +947,8 @@ def comparar_oc_pdf(con, numero, leido):
         pdf = leido.get(campo)
         if pdf in (None, "") or (oc["tipo"] == "BIEN" and campo in CAMPOS_SIN_PERIODO):
             continue
+        if campo == "centralizada" and not pdf:
+            continue  # el PDF solo marca (UOC Nivel Central); nunca saca la marca (org. 0100/0110 con UOC del hospital)
         actual = oc.get(campo)
         campos_oc.append({"campo": campo, "etiqueta": ETIQUETAS_PDF[campo], "actual": actual, "pdf": pdf,
                           "distinto": not _iguales(campo, actual, pdf), "manual": campo in manuales_oc,
@@ -1039,6 +1056,8 @@ def aplicar_oc_pdf(con, numero, datos):
     if desconocidos:
         raise ErrorValidacion("No se puede tomar del PDF: %s." % ", ".join(sorted(desconocidos)))
     validos_oc = {campo: _validar_campo_oc(campo, valor) for campo, valor in cambios_oc.items()}
+    if not validos_oc.get("centralizada", 1):
+        del validos_oc["centralizada"]  # el PDF nunca saca la marca de centralizada
 
     renglones = datos.get("renglones") or []
     if not isinstance(renglones, list):
@@ -1313,6 +1332,8 @@ def crear_expediente(con, datos):
         # Período elegido al crear (por ejemplo desde el tablero de centralizadas): queda fijo, con sus fechas.
         if tipo == "CENTRALIZADA":
             desde, hasta = limites_centralizada(oc, fila["periodo"])
+            if desde > hasta:
+                raise ErrorNegocio("El período %s queda fuera de la vigencia de la OC %s." % (fila["periodo"], numero_oc))
         else:
             limites = limites_de_periodo(fila["periodo"], dia_inicio_de(oc))
             desde, hasta = limites.desde, limites.hasta
@@ -1343,9 +1364,13 @@ def actualizar_expediente(con, id_expediente, version, cambios):
         actual = _leer_expediente(con, id_expediente)
         _no_anulado(actual)
         if columnas.get("periodo") and ("periodo_desde" not in columnas or "periodo_hasta" not in columnas):
-            limites = limites_de_periodo(columnas["periodo"], _dia_inicio(con, actual))
-            columnas.setdefault("periodo_desde", util.iso(limites.desde))
-            columnas.setdefault("periodo_hasta", util.iso(limites.hasta))
+            if actual["tipo"] == "CENTRALIZADA" and actual.get("oc"):
+                desde, hasta = limites_centralizada(db.leer_fila(con, "oc", {"numero": actual["oc"]}), columnas["periodo"])
+            else:
+                limites = limites_de_periodo(columnas["periodo"], _dia_inicio(con, actual))
+                desde, hasta = limites.desde, limites.hasta
+            columnas.setdefault("periodo_desde", util.iso(desde))
+            columnas.setdefault("periodo_hasta", util.iso(hasta))
         contenido = _datos_de(actual)
         contenido.update(copy.deepcopy(nuevos_datos))
         if "remitos" in nuevos_datos:
@@ -3395,6 +3420,46 @@ def oc_es_centralizada(con, oc):
     return any(centro_de_renglon(r) in CENTROS_CENTRALES for r in renglones)
 
 
+def restaurar_centralizadas_del_pdf(con):
+    """Vuelve a marcar como centralizadas las OC a las que la carga del PDF les sacó la marca (antes el PDF con la UOC
+    del hospital la ponía en 0, aunque fueran compras de otra organización, como INHAR Pyxis). Devuelve los números.
+
+    Solo si después nadie la volvió a cambiar a mano. Se corre al arrancar; no hace nada si no hay casos.
+    """
+    candidatas = {}
+    for ev in con.execute("SELECT id, fecha, clave, antes, despues FROM evento WHERE tabla = 'oc' "
+                          "AND accion = 'MODIFICACION' AND antes LIKE ? ORDER BY id", ('%"centralizada": 1%',)):
+        try:
+            antes, despues = json.loads(ev["antes"] or "{}"), json.loads(ev["despues"] or "{}")
+            numero = str(json.loads(ev["clave"]).get("numero"))
+        except (ValueError, AttributeError):
+            continue
+        if antes.get("centralizada") != 1 or despues.get("centralizada") != 0:
+            continue
+        del_pdf = con.execute(
+            "SELECT 1 FROM evento WHERE tabla = 'oc' AND accion = 'IMPORTACION' AND clave = ? AND despues LIKE ? "
+            "AND id > ? AND id <= ? AND substr(fecha, 1, 16) = substr(?, 1, 16)",
+            (ev["clave"], _PATRON_PDF, ev["id"], ev["id"] + 50, ev["fecha"])).fetchone()
+        if del_pdf is not None:
+            candidatas[numero] = ev["id"]
+    restauradas = []
+    for numero, id_evento in sorted(candidatas.items()):
+        posteriores = con.execute(
+            "SELECT despues FROM evento WHERE tabla = 'oc' AND accion = 'MODIFICACION' AND clave = ? AND id > ?",
+            (json.dumps({"numero": numero}, ensure_ascii=False, sort_keys=True), id_evento)).fetchall()
+        if any(json.loads(f["despues"] or "{}").get("centralizada") == 1 for f in posteriores):
+            continue
+        with db.transaccion(con):
+            oc = db.leer_fila(con, "oc", {"numero": numero})
+            if oc is None or oc.get("centralizada"):
+                continue
+            manuales = [c for c in json.loads(oc.get("campos_manuales") or "[]") if c != "centralizada"]
+            db.actualizar_con_version(con, "oc", {"numero": numero}, oc["version"],
+                                      {"centralizada": 1, "campos_manuales": manuales})
+            restauradas.append(numero)
+    return restauradas
+
+
 def convertir_a_centralizada(con, id_expediente, version):
     """Un expediente común creado para una OC centralizada pasa a ser su validación (sin factura, SII ni autorización)."""
     version = _version(version)
@@ -3550,10 +3615,27 @@ ESTADO_TABLERO = {"BORRADOR": "en_curso", "CONTROLADO": "en_curso", "EN_FIRMA": 
                   "ENVIADO": "validado"}
 
 
+CLAVE_PERIODO_DIA_INICIO = "periodo_dia_inicio"  # en oc.extras_cv: la centralizada se valida del día de inicio al anterior
+
+
+def dia_inicio_centralizada(oc):
+    """Día en que arranca cada período de una centralizada: 1 (mes calendario, lo de siempre: Líderes, Aqualine…) salvo
+    que la OC tenga tildado «períodos desde el día de inicio» (TECME: del 21 al 20, nombrado por el mes en que termina)."""
+    extras = oc.get("extras_cv") or {}
+    if isinstance(extras, str):
+        try:
+            extras = json.loads(extras or "{}")
+        except ValueError:
+            extras = {}
+    if not isinstance(extras, dict) or not extras.get(CLAVE_PERIODO_DIA_INICIO):
+        return 1
+    return dia_inicio_de(oc)
+
+
 def limites_centralizada(oc, periodo):
-    """Las centralizadas se validan por mes calendario; el primero y el último se recortan a la vigencia
-    (por ejemplo «FEBRERO (14/02/26 al 28/02/26)»)."""
-    limites = limites_de_periodo(periodo, 1)
+    """Las centralizadas se validan por mes calendario (o desde el día de inicio de la OC, si lo tiene tildado);
+    el primero y el último se recortan a la vigencia (por ejemplo «FEBRERO (14/02/26 al 28/02/26)»)."""
+    limites = limites_de_periodo(periodo, dia_inicio_centralizada(oc))
     desde, hasta = limites.desde, limites.hasta
     if oc.get("vig_desde"):
         desde = max(desde, util.fecha_desde_texto(oc["vig_desde"]))
@@ -3564,8 +3646,8 @@ def limites_centralizada(oc, periodo):
 
 
 def periodos_centralizada(oc):
-    """Meses calendario (AAAA-MM) de la vigencia de una OC centralizada."""
-    return periodos_de_vigencia(dict(oc, dia_inicio_periodo=1))
+    """Períodos (AAAA-MM) de la vigencia de una OC centralizada (meses calendario o desde su día de inicio)."""
+    return periodos_de_vigencia(dict(oc, dia_inicio_periodo=dia_inicio_centralizada(oc)))
 
 
 def tablero_centralizadas(con, anio, efector=None, hoy=None):
