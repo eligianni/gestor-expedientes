@@ -932,6 +932,8 @@ def comparar_oc_pdf(con, numero, leido):
         pdf = leido.get(campo)
         if pdf in (None, "") or (oc["tipo"] == "BIEN" and campo in CAMPOS_SIN_PERIODO):
             continue
+        if campo == "centralizada" and not pdf:
+            continue  # el PDF solo marca (UOC Nivel Central); nunca saca la marca (org. 0100/0110 con UOC del hospital)
         actual = oc.get(campo)
         campos_oc.append({"campo": campo, "etiqueta": ETIQUETAS_PDF[campo], "actual": actual, "pdf": pdf,
                           "distinto": not _iguales(campo, actual, pdf), "manual": campo in manuales_oc,
@@ -1039,6 +1041,8 @@ def aplicar_oc_pdf(con, numero, datos):
     if desconocidos:
         raise ErrorValidacion("No se puede tomar del PDF: %s." % ", ".join(sorted(desconocidos)))
     validos_oc = {campo: _validar_campo_oc(campo, valor) for campo, valor in cambios_oc.items()}
+    if not validos_oc.get("centralizada", 1):
+        del validos_oc["centralizada"]  # el PDF nunca saca la marca de centralizada
 
     renglones = datos.get("renglones") or []
     if not isinstance(renglones, list):
@@ -3393,6 +3397,46 @@ def oc_es_centralizada(con, oc):
         return True
     renglones = [dict(f) for f in con.execute("SELECT * FROM renglon WHERE oc = ?", (oc["numero"],))]
     return any(centro_de_renglon(r) in CENTROS_CENTRALES for r in renglones)
+
+
+def restaurar_centralizadas_del_pdf(con):
+    """Vuelve a marcar como centralizadas las OC a las que la carga del PDF les sacó la marca (antes el PDF con la UOC
+    del hospital la ponía en 0, aunque fueran compras de otra organización, como INHAR Pyxis). Devuelve los números.
+
+    Solo si después nadie la volvió a cambiar a mano. Se corre al arrancar; no hace nada si no hay casos.
+    """
+    candidatas = {}
+    for ev in con.execute("SELECT id, fecha, clave, antes, despues FROM evento WHERE tabla = 'oc' "
+                          "AND accion = 'MODIFICACION' AND antes LIKE ? ORDER BY id", ('%"centralizada": 1%',)):
+        try:
+            antes, despues = json.loads(ev["antes"] or "{}"), json.loads(ev["despues"] or "{}")
+            numero = str(json.loads(ev["clave"]).get("numero"))
+        except (ValueError, AttributeError):
+            continue
+        if antes.get("centralizada") != 1 or despues.get("centralizada") != 0:
+            continue
+        del_pdf = con.execute(
+            "SELECT 1 FROM evento WHERE tabla = 'oc' AND accion = 'IMPORTACION' AND clave = ? AND despues LIKE ? "
+            "AND id > ? AND id <= ? AND substr(fecha, 1, 16) = substr(?, 1, 16)",
+            (ev["clave"], _PATRON_PDF, ev["id"], ev["id"] + 50, ev["fecha"])).fetchone()
+        if del_pdf is not None:
+            candidatas[numero] = ev["id"]
+    restauradas = []
+    for numero, id_evento in sorted(candidatas.items()):
+        posteriores = con.execute(
+            "SELECT despues FROM evento WHERE tabla = 'oc' AND accion = 'MODIFICACION' AND clave = ? AND id > ?",
+            (json.dumps({"numero": numero}, ensure_ascii=False, sort_keys=True), id_evento)).fetchall()
+        if any(json.loads(f["despues"] or "{}").get("centralizada") == 1 for f in posteriores):
+            continue
+        with db.transaccion(con):
+            oc = db.leer_fila(con, "oc", {"numero": numero})
+            if oc is None or oc.get("centralizada"):
+                continue
+            manuales = [c for c in json.loads(oc.get("campos_manuales") or "[]") if c != "centralizada"]
+            db.actualizar_con_version(con, "oc", {"numero": numero}, oc["version"],
+                                      {"centralizada": 1, "campos_manuales": manuales})
+            restauradas.append(numero)
+    return restauradas
 
 
 def convertir_a_centralizada(con, id_expediente, version):

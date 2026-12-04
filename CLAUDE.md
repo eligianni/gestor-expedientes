@@ -189,6 +189,9 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   comparación (`/api/oc/<n>/pdf`), al final un resumen. La comparación desde la ficha o el paso 1 usa la misma ventana. Confirmar y `POST /api/oc/desde-pdf` → `negocio.crear_oc_desde_pdf` (origen MANUAL, todo
   lo del PDF como manual, evento `pdf_oc`). «Sin PDF (escaneada)» abre el alta a mano. El artículo va chiquito a la
   izquierda del objeto (`campoObjeto` en `app.js`).
+- La marca de centralizada del PDF (UOC Nivel Central) solo suma: un PDF con la UOC del hospital nunca la saca (las de
+  org. 0100/0110, como INHAR Pyxis, son centralizadas igual). `negocio.restaurar_centralizadas_del_pdf` (al arrancar,
+  desde `server`) vuelve a marcar las que una carga vieja del PDF dejó en 0, salvo que después se hayan cambiado a mano.
 - PDF de la OC: artículo («a la» si dice adquisición/provisión, «al» si dice servicio; manda el primero), día de inicio y
   N° GDE (también de los campos de formulario del PDF) vienen tildados solos; el objeto se corta antes de «con destino».
   En los bienes no se muestran ni se toman vigencia, prórroga ni día de inicio.

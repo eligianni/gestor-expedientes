@@ -2276,7 +2276,7 @@ function pintarEncabezadoAsistente() {
   document.getElementById("asistente-volver").textContent = central ? "‹ Volver a Centralizadas" : "‹ Volver a la lista";
   document.getElementById("asistente-anular").textContent = central ? "Anular validación…" : "Anular expediente…";
   document.getElementById("asistente-avatar").textContent = iniciales(exp.razon_social);
-  titulo.replaceChildren(document.createTextNode(exp.razon_social || "Sin proveedor"), " ",
+  vaciar(titulo, document.createTextNode(exp.razon_social || "Sin proveedor"), " ",
     exp.instancia && !central ? pastillaInstancia(exp.instancia)
       : el("span", { clase: "pastilla pastilla-" + (TONO_ESTADO[exp.estado] || "neutra"), texto: ESTADOS_CENTRALIZADA_TEXTO[exp.estado] || exp.estado }),
     exp.anotaciones_importantes ? " " : null,

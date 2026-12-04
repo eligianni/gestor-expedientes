@@ -1194,6 +1194,7 @@ def crear_servidor(puerto, cfg):
         con = db.conectar(ruta_base)
         try:
             httpd.integridad = db.verificar_integridad(con)
+            negocio.restaurar_centralizadas_del_pdf(con)
         finally:
             con.close()
         httpd.estado_db = "ok"
