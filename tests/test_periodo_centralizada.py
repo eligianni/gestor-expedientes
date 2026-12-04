@@ -59,3 +59,21 @@ class PruebaPeriodoCentralizada(ayudas.CasoConEntorno):
         self._tildar(False)
         exp = negocio.obtener_expediente(self.con, exp["id"])
         self.assertEqual(exp["periodo_desde"], "2026-11-01")
+
+    def test_praxair_del_29_al_28(self):
+        negocio.crear_oc_manual(self.con, {
+            "numero": "4500568482", "efector": "HBI", "sap": "31946", "razon_social": "PRAXAIR ARGENTINA S.R.L.",
+            "fecha_oc": "2025-11-01", "vig_desde": "2025-11-29", "vig_hasta": "2026-11-28", "ca": "2-2025",
+            "objeto": "provisión de gases medicinales", "objeto_articulo": "a la", "tipo": "SERVICIO",
+            "concepto_corto": "GASES", "centralizada": 1, "extras_cv": {"periodo_dia_inicio": True},
+            "renglones": [{"pos": 1, "descripcion": "OXIGENO", "cantidad": "12", "unidad": "MES",
+                           "precio_centavos": 100, "importe_centavos": 1200}],
+        })
+        oc = db.leer_fila(self.con, "oc", {"numero": "4500568482"})
+        self.assertEqual(oc["dia_inicio_periodo"], 1)  # la columna admite hasta 28
+        self.assertEqual(negocio.dia_inicio_centralizada(oc), 29)
+        periodos = negocio.periodos_centralizada(oc)
+        self.assertEqual((periodos[0], periodos[-1], len(periodos)), ("2025-12", "2026-11", 12))
+        limites = {p: tuple(d.isoformat() for d in negocio.limites_centralizada(oc, p)) for p in ("2025-12", "2026-02", "2026-03")}
+        self.assertEqual(limites, {"2025-12": ("2025-11-29", "2025-12-28"), "2026-02": ("2026-01-29", "2026-02-28"),
+                                   "2026-03": ("2026-03-01", "2026-03-28")})

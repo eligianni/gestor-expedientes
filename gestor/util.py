@@ -129,21 +129,26 @@ def _ultimo_dia(anio, mes):
     return date(sig_anio, sig_mes, 1) - timedelta(days=1)
 
 
+def _fin_de_periodo(anio, mes, dia_inicio):
+    """Último día del período que termina en ese mes: el anterior al de inicio (recortado al fin de mes: con inicio 31,
+    febrero termina el 28 y marzo el 30)."""
+    return date(anio, mes, min(dia_inicio - 1, _ultimo_dia(anio, mes).day))
+
+
 def periodo_de_fecha(fecha, dia_inicio=1):
-    """Período al que pertenece `fecha`. dia_inicio 1 = mes calendario; otro = período que se nombra por el mes en que termina."""
-    if not 1 <= dia_inicio <= 28:
-        raise ValueError("dia_inicio debe estar entre 1 y 28.")
+    """Período al que pertenece `fecha`. dia_inicio 1 = mes calendario; otro (2 a 31) = período que se nombra por el mes
+    en que termina y que arranca el día siguiente al fin del anterior."""
+    if not 1 <= dia_inicio <= 31:
+        raise ValueError("dia_inicio debe estar entre 1 y 31.")
     if dia_inicio == 1:
         desde = date(fecha.year, fecha.month, 1)
         return Periodo("%04d-%02d" % (fecha.year, fecha.month), desde, _ultimo_dia(fecha.year, fecha.month))
-    if fecha.day >= dia_inicio:
-        anio_desde, mes_desde = fecha.year, fecha.month
-    else:
-        anio_desde, mes_desde = _sumar_meses(fecha.year, fecha.month, -1)
-    anio_hasta, mes_hasta = _sumar_meses(anio_desde, mes_desde, 1)
-    desde = date(anio_desde, mes_desde, dia_inicio)
-    hasta = date(anio_hasta, mes_hasta, dia_inicio - 1)
-    return Periodo("%04d-%02d" % (anio_hasta, mes_hasta), desde, hasta)
+    anio, mes = fecha.year, fecha.month
+    if fecha > _fin_de_periodo(anio, mes, dia_inicio):
+        anio, mes = _sumar_meses(anio, mes, 1)
+    anio_antes, mes_antes = _sumar_meses(anio, mes, -1)
+    desde = _fin_de_periodo(anio_antes, mes_antes, dia_inicio) + timedelta(days=1)
+    return Periodo("%04d-%02d" % (anio, mes), desde, _fin_de_periodo(anio, mes, dia_inicio))
 
 
 def _partes_periodo(periodo):

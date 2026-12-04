@@ -712,7 +712,7 @@ button.enlace:hover { background: none; color: var(--primario-hover); }
 .tarjeta-nota { margin-top: 2px; font-size: 12px; color: var(--texto-suave); }
 
 /* Etapas del trámite (reemplazan las pestañas numeradas) */
-.pasos.etapas { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 0; padding: 0; background: var(--superficie);
+.pasos.etapas { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 0; padding: 0; background: var(--superficie);
   border: 1px solid var(--borde); border-radius: var(--radio-panel); overflow: hidden; }
 .pasos.etapas li { border-right: 1px solid var(--borde); }
 .pasos.etapas li:last-child { border-right: 0; }
