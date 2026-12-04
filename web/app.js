@@ -690,7 +690,7 @@ function filaLista(abrir, ...celdas) {
 
 /** Primera columna: «OC 4500… · PROVEEDOR» o «N° 6 · PROVEEDOR»; el enlace es lo que se enfoca con el teclado. */
 function celdaPrincipal(texto, etiqueta, secundario, abrir, ...extra) {
-  return el("td", { clase: "izq principal" },
+  return el("td", { clase: "izq principal", title: secundario ? texto + " · " + secundario : null },
     el("button", { type: "button", clase: "enlace", texto, "aria-label": etiqueta, onclick: (e) => { e.stopPropagation(); abrir(); } }),
     secundario ? el("span", { clase: "sec", texto: " · " + secundario }) : null, ...extra);
 }
@@ -782,14 +782,13 @@ async function listarOC() {
       celdaPrincipal("OC " + oc.numero, "Ver la OC " + oc.numero, oc.razon_social, abrir),
       ambos ? el("td", { texto: (oc.efectores && oc.efectores.length ? oc.efectores : [oc.efector]).join(" · ") }) : null,
       el("td", { texto: TIPOS_OC_TEXTO[oc.tipo] || oc.tipo }),
-      el("td", { clase: "izq", texto: oc.objeto || "—" }),
+      el("td", { clase: "izq recorte", title: oc.objeto || null, texto: oc.objeto || "—" }),
       el("td", { clase: "sin-corte", texto: vigenciaCorta(oc) }),
-      el("td", { clase: "numero", texto: oc.renglones }),
       el("td", { clase: "numero sin-corte", texto: formatoPesos(oc.importe_centavos) }),
-      el("td", {}, observacionesOC(oc)));
+      el("td", { clase: "col-etiquetas" }, observacionesOC(oc)));
   });
-  const encabezados = [["OC", "izq"], ambos ? ["Efector"] : null, ["Tipo"], ["Objeto", "izq"], ["Vigencia"], ["Renglones"], ["Importe $"],
-    ["Observaciones"]].filter(Boolean);
+  const encabezados = [["OC", "izq"], ambos ? ["Efector"] : null, ["Tipo"], ["Objeto", "izq"], ["Vigencia"], ["Importe $"],
+    ["Observaciones", "col-etiquetas"]].filter(Boolean);
   vaciar(lista,
     barraLista(VISTAS_OC.map(([clave, titulo, filtro]) => [clave, titulo, ocs.filter((oc) => filtro(oc, hoy, limite)).length]), vista[0],
       (clave) => { ocEstado.vista = clave; listarOC(); }, cuentaDe(visibles.length, "OC", "OC"),
@@ -4723,14 +4722,13 @@ const MARCAS_CALENDARIO = [
 function pintarLeyendaCalendario() {
   const leyenda = document.getElementById("leyenda-calendario");
   if (leyenda.childElementCount) return;
-  const item = (clase, letra, nombre, detalle) => el("li", {},
-    el("span", { clase: "cal-muestra " + clase, "aria-hidden": "true", texto: letra }),
-    el("span", { texto: letra + " — " + nombre + " (" + detalle + ")" }));
+  const item = (clase, letra, nombre, detalle) => el("li", { title: detalle },
+    el("span", { clase: "celda-tablero " + clase, "aria-hidden": "true", texto: letra }), " " + nombre);
   vaciar(leyenda,
-    el("h2", { clase: "titulo-chico", texto: "Referencias" }),
-    el("ul", { clase: "lista-leyenda" },
+    el("ul", { clase: "leyenda-tablero", "aria-label": "Referencias" },
       ...ESTADOS_CALENDARIO.map(([clave, letra, nombre, detalle]) => item("cal-" + clave, letra, nombre, detalle)),
-      ...MARCAS_CALENDARIO.map(([clave, letra, nombre, detalle]) => item("cal-marca-" + clave, letra, nombre, detalle))));
+      ...MARCAS_CALENDARIO.map(([clave, letra, nombre, detalle]) => item("cal-marca-" + clave, letra, nombre, detalle))),
+    el("p", { clase: "nota-pie", texto: "Hacé clic en un mes para abrir su expediente o empezarlo. Pasá el mouse por una referencia para ver qué significa." }));
 }
 
 function cargarCalendario() {
@@ -4755,21 +4753,23 @@ async function pedirCalendario() {
     vaciar(contenedor, el("p", { clase: "texto-suave", texto: "No hay OC vigentes en " + datos.anio + " con esos filtros." }));
     return;
   }
-  const encabezado = el("tr", {}, el("th", { scope: "col", texto: "OC / proveedor" }),
-    ...MESES.map((mes) => el("th", { scope: "col", clase: "cal-mes", title: mes + " " + datos.anio, texto: mes.slice(0, 3) })));
+  const corta = (iso) => (iso ? iso.slice(8, 10) + "/" + iso.slice(5, 7) : "");
+  const encabezado = el("tr", {}, el("th", { scope: "col", clase: "izq", texto: "OC" }),
+    ...MESES.map((mes) => el("th", { scope: "col", clase: "cal-mes", title: mes + " " + datos.anio,
+      texto: mes.slice(0, 1).toUpperCase() + mes.slice(1, 3) })));
   const filas = datos.filas.map((fila) => el("tr", { clase: fila.vence_pronto ? "cal-vence_pronto" : null },
-    el("th", { scope: "row", clase: "cal-oc" },
-      el("span", { clase: "numero", texto: fila.oc }),
-      fila.vence_pronto ? el("span", { clase: "cal-aviso-vence", texto: " ! vence el " + fila.vig_hasta }) : null,
-      fila.cerrada ? el("span", { clase: "pastilla pastilla-exito", texto: "Cerrada · consumida" }) : null,
-      el("br"),
-      el("span", { clase: "texto-suave", texto: fila.razon_social + (fila.objeto ? " — " + fila.objeto : "") })),
+    el("th", { scope: "row", clase: "izq cal-oc", title: fila.razon_social + (fila.objeto ? " — " + fila.objeto : "") },
+      el("button", { type: "button", clase: "enlace", texto: "OC " + fila.oc, onclick: () => irAOC(fila.oc) }),
+      el("span", { clase: "sec", texto: " · " + fila.razon_social }),
+      fila.vence_pronto ? el("span", { clase: "pastilla pastilla-aviso cal-aviso-vence", texto: "! vence " + corta(fila.vig_hasta) }) : null,
+      fila.cerrada ? el("span", { clase: "pastilla pastilla-exito", texto: "Cerrada · consumida" }) : null),
     ...fila.celdas.map((celda, i) => celdaCalendario(fila, celda, i, datos.anio))));
   vaciar(contenedor,
-    botonesExporte("calendario", { anio: datos.anio, efector: estado.efector === "Ambos" ? "" : estado.efector, tipo, sap },
-      "del calendario " + datos.anio),
+    barraLista(null, null, null, cuentaDe(datos.filas.length, "OC", "OC") + " · " + datos.anio,
+      botonesExporte("calendario", { anio: datos.anio, efector: estado.efector === "Ambos" ? "" : estado.efector, tipo, sap },
+        "del calendario " + datos.anio)),
     el("div", { clase: "tabla-desplazable" },
-      el("table", { clase: "calendario" }, el("thead", {}, encabezado), el("tbody", {}, ...filas))));
+      el("table", { clase: "calendario tablero-centralizadas" }, el("thead", {}, encabezado), el("tbody", {}, ...filas))));
 }
 
 function celdaCalendario(fila, celda, indice, anio) {
@@ -4777,7 +4777,7 @@ function celdaCalendario(fila, celda, indice, anio) {
   const etiqueta = MESES[indice] + " " + anio + ": " + NOMBRE_ESTADO_CAL[celda.estado]
     + (celda.entrega_enviada ? ", en entrega enviada" : "") + (celda.centralizada_enviada ? ", centralizada enviada" : "")
     + " — OC " + fila.oc;
-  const td = el("td", { clase: "cal-celda cal-" + celda.estado, "aria-label": etiqueta, title: etiqueta },
+  const td = el("td", { clase: "celda-tablero cal-celda cal-" + celda.estado, "aria-label": etiqueta, title: etiqueta },
     el("span", { "aria-hidden": "true", texto: celda.letra + (marcas ? " " + marcas : "") }));
   if (celda.estado === "fuera") return td;
   td.tabIndex = 0;
