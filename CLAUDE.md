@@ -358,8 +358,11 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
 - Gmail «NOTIFICACION OC» (`gestor/correo.py`): IMAP con contraseña de aplicación guardada en `correo.json` al lado
   del config.json de cada PC (`config.cargar_correo` / `guardar_correo`; en .gitignore porque config.json SÍ se versiona;
   usuario, clave_aplicacion, asunto, minutos, revisar_solo; `PUT /api/correo/config` nunca la devuelve).
-  Solo lectura: `select(readonly=True)` y `BODY.PEEK`. `correo.revisar` (sin red dentro de transacciones) busca por
-  asunto en los últimos `dias_atras` días, salta los Message-ID ya registrados, guarda cada PDF en `<carpeta de la
+  Solo lectura: `select(readonly=True)` y `BODY.PEEK`. `correo.revisar` (sin red dentro de transacciones) pide a Gmail los
+  mails de los últimos `dias_atras` días (solo `SINCE`: la búsqueda de Gmail es por palabra entera y con tildes, y el asunto
+  real es «NOTIFICACIÓN DE OC N° 4500… – …») y compara acá que el asunto EMPIECE con el configurado
+  (`correo._asunto_coincide`: sin tildes ni mayúsculas, salteando «de»/«N°», «O.C.» = «OC», y los prefijos RE:/RV:/FW:);
+  en un mail con varios PDF, los que no son OC (la disposición «DI-…») quedan DESCARTADO (`_un_pdf_por_oc`); salta los Message-ID ya registrados, guarda cada PDF en `<carpeta de la
   base>/correo_oc/<sha256[:24]>.pdf` y lo registra en `correo_adjunto` (`negocio.registrar_adjuntos_correo`: mail sin PDF
   → ILEGIBLE, mismo PDF ya recibido → DESCARTADO, así no se vuelve a bajar). Hilo `server.programar_correo` (desde
   `app.py`) cada `minutos`; «Buscar mails ahora» → `POST /api/correo/revisar`. La bandeja de Órdenes de compra

@@ -21,6 +21,7 @@ SERVIDOR_POR_DEFECTO = "imap.gmail.com"
 ASUNTO_POR_DEFECTO = "NOTIFICACION OC"
 MINUTOS_POR_DEFECTO = 15
 DIAS_ATRAS_POR_DEFECTO = 30
+TANDA_ENCABEZADOS = 500
 CARPETA_POR_DEFECTO = "INBOX"
 _MESES_IMAP = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
@@ -94,8 +95,30 @@ def _id_mensaje(mensaje, uid, carpeta):
     return valor or "sin-id:%s:%s" % (carpeta, uid)
 
 
+# Palabras que no cuentan al comparar el asunto («NOTIFICACIÓN DE OC N° 4500…» empieza con «NOTIFICACION OC») y prefijos
+# de respuesta o reenvío que se saltean al principio.
+PALABRAS_DE_RELLENO = {"de", "del", "la", "el", "n", "nro", "no", "num"}
+PREFIJOS_RESPUESTA = {"re", "rv", "fw", "fwd", "tr", "reenviar", "reenviado"}
+
+
+def _palabras(texto):
+    texto = re.sub(r"\bo\s*\.\s*c\b\.?", "oc", util.normalizar_texto(texto or ""))  # «O.C.» = «OC»
+    return [p for p in re.findall(r"[a-z0-9]+", texto) if p not in PALABRAS_DE_RELLENO]
+
+
 def _asunto_coincide(asunto, buscado):
-    return util.normalizar_texto(buscado) in util.normalizar_texto(asunto or "")
+    """El asunto EMPIEZA con lo buscado, sin mayúsculas ni tildes y sin contar «de», «N°»…: «NOTIFICACIÓN DE OC N°
+    4500605585 – Adquisición…» y «RV: Notificacion OC 4500…» coinciden con «NOTIFICACION OC»."""
+    esperado = _palabras(buscado)
+    if not esperado:
+        return False
+    texto = util.normalizar_texto(asunto or "")
+    while True:  # «RE:», «RV:», «FW:»… al principio
+        m = re.match(r"\s*([a-z]+)\s*:\s*", texto)
+        if not m or m.group(1) not in PREFIJOS_RESPUESTA:
+            break
+        texto = texto[m.end():]
+    return _palabras(texto)[:len(esperado)] == esperado
 
 
 def _adjuntos_pdf(mensaje):
@@ -139,15 +162,19 @@ def buscar_mensajes(conf, conocidos, hoy=None, fabrica=None):
         except imaplib.IMAP4.error:
             raise ErrorCorreo("Gmail rechazó el usuario o la contraseña de aplicación. Revisalos en Configuración.") from None
         _ok(cliente.select('"%s"' % conf["carpeta"], readonly=True), "abrir la carpeta %s" % conf["carpeta"])
-        datos = _ok(cliente.uid("SEARCH", None, "SINCE", _fecha_imap(desde), "SUBJECT", '"%s"' % conf["asunto"]),
-                    "la búsqueda")
+        # Gmail busca por palabras enteras y con tildes («NOTIFICACIÓN DE OC N°…» no coincide con «NOTIFICACION OC»):
+        # se piden los mails de los últimos días y el asunto se compara acá (solo encabezados, en tandas).
+        datos = _ok(cliente.uid("SEARCH", None, "SINCE", _fecha_imap(desde)), "la búsqueda")
         uids = [u.decode("ascii") for u in (datos[0] or b"").split()] if datos else []
         if not uids:
             return []
-        encabezados = _ok(cliente.uid("FETCH", ",".join(uids), "(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID SUBJECT)])"),
-                          "leer los encabezados")
+        encabezados = []
+        for i in range(0, len(uids), TANDA_ENCABEZADOS):
+            encabezados.extend(_partes(_ok(cliente.uid("FETCH", ",".join(uids[i:i + TANDA_ENCABEZADOS]),
+                                                       "(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID SUBJECT)])"),
+                                           "leer los encabezados")))
         nuevos = []
-        for uid, contenido in _partes(encabezados):
+        for uid, contenido in encabezados:
             cabecera = email.message_from_bytes(contenido or b"", policy=email.policy.default)
             if _id_mensaje(cabecera, uid, conf["carpeta"]) in conocidos:
                 continue
@@ -197,6 +224,7 @@ def guardar_adjuntos(mensajes, carpeta):
             filas.append(dict(base, archivo="", ruta="", sha256="", numero_oc="", estado="ILEGIBLE",
                               detalle="El mail no trae un PDF adjunto."))
             continue
+        del_mail = []
         for nombre, contenido in m["adjuntos"]:
             huella = hashlib.sha256(contenido).hexdigest()
             ruta = "%s.pdf" % huella[:24]
@@ -207,9 +235,35 @@ def guardar_adjuntos(mensajes, carpeta):
                 temporal.write_bytes(contenido)
                 temporal.replace(destino)
             numero, detalle = numero_de_pdf(contenido)
-            filas.append(dict(base, archivo=nombre, ruta=ruta, sha256=huella, numero_oc=numero,
-                              estado="NUEVO" if numero else "ILEGIBLE", detalle=detalle))
+            del_mail.append(dict(base, archivo=nombre, ruta=ruta, sha256=huella, numero_oc=numero,
+                                 estado="NUEVO" if numero else "ILEGIBLE", detalle=detalle))
+        filas.extend(_un_pdf_por_oc(del_mail))
     return filas
+
+
+def _un_pdf_por_oc(adjuntos):
+    """Un mail trae la OC y otros PDF (la disposición «DI-…», anexos): si alguno es una OC, los que no lo son quedan
+    descartados y, si dos dicen la misma OC, se revisa uno solo (el que se llama «OC…»)."""
+    if not any(a["numero_oc"] for a in adjuntos):
+        return adjuntos
+    elegidos = {}
+    for a in adjuntos:
+        if a["numero_oc"]:
+            actual = elegidos.get(a["numero_oc"])
+            if actual is None or (_nombre_de_oc(a["archivo"]) and not _nombre_de_oc(actual["archivo"])):
+                elegidos[a["numero_oc"]] = a
+    resultado = []
+    for a in adjuntos:
+        if not a["numero_oc"]:
+            a = dict(a, estado="DESCARTADO", detalle="No es el PDF de una OC (vino en el mismo mail que la OC).")
+        elif elegidos[a["numero_oc"]] is not a:
+            a = dict(a, estado="DESCARTADO", detalle="Otro PDF de la misma OC en el mismo mail.")
+        resultado.append(a)
+    return resultado
+
+
+def _nombre_de_oc(nombre):
+    return bool(re.match(r"\s*oc\b", util.normalizar_texto(nombre or "")))
 
 
 # Último resultado de esta PC (se muestra en Configuración y en la bandeja). Lo comparten los threads del servidor.
