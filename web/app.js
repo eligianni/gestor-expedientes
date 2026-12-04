@@ -28,6 +28,14 @@ function el(etiqueta, atributos, ...hijos) {
   return nodo;
 }
 
+// Filas que se abren con un clic: si se está seleccionando texto (para copiar un número), no se abren.
+document.addEventListener("click", (e) => {
+  const seleccion = window.getSelection ? String(window.getSelection()) : "";
+  if (seleccion && e.target instanceof Element && e.target.closest("tr.fila-clic") && !e.target.closest("button, a, input")) {
+    e.stopPropagation();
+  }
+}, true);
+
 function vaciar(nodo, ...hijos) {
   nodo.replaceChildren(...hijos.filter((h) => h !== null && h !== undefined && h !== false));
 }
@@ -915,12 +923,13 @@ function tablaExpedientesOC(expedientes, origenConsumo, central) {
     const celdas = central
       ? [el("td", { texto: x.efector || "" }), el("td", { texto: x.periodo || "" }),
         el("td", {}, el("span", { clase: "pastilla pastilla-" + (TONO_ESTADO[x.estado] || "neutra"), texto: estadoTexto })),
-        el("td", { clase: "mono", texto: x.numero_nota || "—" })]
+        el("td", { clase: "mono copiable", title: "Un clic selecciona el número entero", texto: x.numero_nota || "—" })]
       : [el("td", { texto: x.tipo }), el("td", { texto: x.periodo || "" }),
         el("td", {}, el("span", { clase: "pastilla pastilla-" + (TONO_ESTADO[x.estado] || "neutra"), texto: estadoTexto })),
-        el("td", { clase: "mono", texto: x.factura || "" }),
+        el("td", { clase: "mono copiable", texto: x.factura || "" }),
         el("td", { clase: "numero", texto: x.importe_centavos === null || x.importe_centavos === undefined ? "—" : formatoPesos(x.importe_centavos) })];
-    return el("tr", { clase: "fila-clic", title: (terminado ? "Ver" : "Seguir tramitando") + " el expediente " + x.id, onclick: abrir },
+    // Sin clic en la fila: así se pueden seleccionar y copiar el N° de nota o la factura; se abre con el botón.
+    return el("tr", {},
       el("td", { clase: "numero", texto: String(x.id) }),
       ...celdas,
       el("td", { texto: origenConsumo(x) }),
@@ -1292,6 +1301,13 @@ function resumenDatosOC(oc, pdf, ficha) {
   return el("dl", { clase: "datos-oc", "aria-label": "Datos de la OC " + oc.numero }, ...datos);
 }
 
+/** Datos extra de la OC (objeto JSON: por ejemplo `periodo_dia_inicio` de las centralizadas). */
+function extrasDeOC(oc) {
+  let extras = oc.extras_cv || {};
+  if (typeof extras === "string") { try { extras = JSON.parse(extras || "{}"); } catch { extras = {}; } }
+  return extras && typeof extras === "object" ? extras : {};
+}
+
 async function abrirDialogoEditarOC(numero) {
   limpiarAvisos();
   const ficha = await api("GET", "/api/oc/" + encodeURIComponent(numero));
@@ -1309,7 +1325,13 @@ async function abrirDialogoEditarOC(numero) {
     return el("div", { clase: "campo", "data-campo": campo }, el("label", { for: control.id, texto: etiquetaDe(campo, etiqueta) }), control);
   };
   const periodo = el("div", { clase: "grilla-dialogo" }, bloque("vig_desde"), bloque("vig_hasta"), bloque("dia_inicio_periodo"));
-  const leyenda = el("div", {}, bloque("leyenda_cv"), bloque("doc_requerida_central"));
+  const extras = extrasDeOC(oc);
+  const leyenda = el("div", {},
+    el("div", { clase: "campo campo-casilla" },
+      el("input", { type: "checkbox", id: "oc-periodo-dia-inicio", checked: Boolean(extras.periodo_dia_inicio) }),
+      el("label", { for: "oc-periodo-dia-inicio",
+        texto: "Validar desde el día de inicio (por ejemplo del 21/10 al 20/11 = noviembre), no por mes calendario" })),
+    bloque("leyenda_cv"), bloque("doc_requerida_central"));
   const exclusion = el("div", { clase: "grilla-dialogo" }, bloque("excluida"), bloque("motivo_exclusion"));
   const estadoGuardado = el("div", { id: "editar-oc-estado", "aria-live": "polite" });
   const encabezado = el("div", { clase: "dialogo-encabezado" },
@@ -1361,6 +1383,11 @@ async function guardarDialogoOC(dialogo, ocActual, alGuardar) {
     const valor = valorCampoOC(campo, tipo);
     const actual = oc[campo] ?? (tipo === "fecha" || tipo === "dia" ? null : tipo === "lista" ? [] : "");
     if (tipo === "lista" ? JSON.stringify(valor) !== JSON.stringify(actual) : valor !== actual) cambios[campo] = valor;
+  }
+  const casillaDia = document.getElementById("oc-periodo-dia-inicio");
+  if (casillaDia && !casillaDia.closest("[hidden]")) {
+    const extras = extrasDeOC(oc);
+    if (casillaDia.checked !== Boolean(extras.periodo_dia_inicio)) cambios.extras_cv = { ...extras, periodo_dia_inicio: casillaDia.checked };
   }
   if (!Object.keys(cambios).length) {
     vaciar(estadoGuardado, el("div", { clase: "mensaje mensaje-aviso" }, el("p", { texto: "No hay cambios para guardar." })));
@@ -2317,11 +2344,11 @@ function pintarEncabezadoAsistente() {
     vaciar(tarjetas,
       tarjetaResumen(remitos.length > 1 ? "Remitos" : "Remito", remitos.length ? remitos[0].numero : "",
         remitos.length ? (remitos.length > 1 ? "+" + (remitos.length - 1) + " más" : "1 remito") : "Falta cargar", true),
-      tarjetaResumen("CV firmado (IF)", c.numero_cv ? c.numero_cv.replace(/-INSSJP.*$/, "") : "", c.numero_cv ? "Firmado" : "Sin firmar", true),
+      tarjetaResumen("CV firmado (IF)", c.numero_cv || "", c.numero_cv ? "Firmado" : "Sin firmar", true),
       tarjetaResumen("Documentación", requeridos.length ? reunidos + " de " + requeridos.length : "",
         requeridos.length ? (reunidos === requeridos.length ? "Completa" : "Falta reunir") : "Sin lista en la OC"),
-      tarjetaResumen("Nota a Central", c.numero_nota ? c.numero_nota.replace(/-INSSJP.*$/, "") : "",
-        c.fecha_envio ? "Enviada el " + fechaCorta(c.fecha_envio) : "Sin enviar", true));
+      tarjetaResumen("Nota a Central", c.numero_nota || "",
+        c.fecha_envio ? "Enviada el " + fechaCorta(c.fecha_envio) : (exp.estado === "ENVIADO" ? "Enviada" : "Sin enviar"), true));
   } else vaciar(tarjetas,
     tarjetaResumen("Factura", factura.numero || "", factura.numero ? [factura.centavos != null ? "$ " + formatoPesos(factura.centavos) : "",
       factura.fecha ? fechaCorta(factura.fecha) : ""].filter(Boolean).join(" · ") : "Falta cargar", true),

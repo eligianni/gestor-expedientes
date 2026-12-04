@@ -243,7 +243,10 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   sin `tipo`). Reparto por efector en `renglon.crudo["_por_efector"]` (`guardar_por_efector`, `PUT .../renglones/<pos>/
   efectores`): consumo (`consumo_oc(efector=)`), CV y lo consumido antes van por efector; la OC aparece en la lista de cada
   efector que la valida (`efectores_de_oc`). Tablero: `GET /api/centralizadas/tablero` (`negocio.tablero_centralizadas`).
-  Se validan por mes calendario recortado a la vigencia (`negocio.limites_centralizada`); en el tablero un mes está
+  Se validan por mes calendario recortado a la vigencia (`negocio.limites_centralizada`), salvo que la OC tenga tildado
+  «Validar desde el día de inicio» (`oc.extras_cv["periodo_dia_inicio"]`, `negocio.dia_inicio_centralizada`; TECME: del
+  21/10 al 20/11 = 2026-11, nombrado por el mes en que termina); al cambiarlo, `actualizar_oc` corrige las fechas de sus
+  validaciones (`_recalcular_periodos_centralizada`) y un período fuera de la vigencia no se puede crear; en el tablero un mes está
   «pendiente» hasta `dias_gracia` (10) días después de terminar. El SEGUIMIENTO_CENTRALIZADAS en Excel se carga desde la
   pantalla («NOTAS ENVIADAS» y «ENTREGAS ÚNICAS», HUR = CASPH): `migracion.planificar_centralizadas` / `migrar_centralizadas`
   (`/api/importar/centralizadas/{vista-previa,confirmar}`), idempotente por OC + efector + mes; marca las OC como centralizadas.
