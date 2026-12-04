@@ -56,6 +56,8 @@ class ImapFalso:
     def uid(self, comando, *args):
         self.comandos.append((comando,) + args)
         if comando == "SEARCH":
+            if "SUBJECT" not in args:
+                return "OK", [" ".join(self.mensajes).encode()]
             # Como Gmail: busca en el asunto sin distinguir mayúsculas ni tildes.
             buscado = util.normalizar_texto(args[-1].strip('"'))
             uids = [u for u, b in self.mensajes.items()
@@ -184,7 +186,8 @@ class PruebaCorreoOc(ayudas.CasoConServidor):
         self.assertEqual(resultado["nuevos"], 1)
         self.assertTrue(self.imap.solo_lectura)
         busqueda = [c for c in self.imap.comandos if c[0] == "SEARCH"][0]
-        self.assertEqual(busqueda[1:], (None, "SINCE", "03-Nov-2026", "SUBJECT", '"NOTIFICACION OC"'))
+        # Gmail no encuentra «NOTIFICACIÓN DE OC N°…» buscando «NOTIFICACION OC»: se piden los mails de los últimos días.
+        self.assertEqual(busqueda[1:], (None, "SINCE", "03-Nov-2026"))
 
         bandeja = negocio.listar_correo_oc(self.con)
         # El mail sin PDF queda registrado (así no se vuelve a bajar); el reenvío del mismo PDF no se duplica.
@@ -198,6 +201,27 @@ class PruebaCorreoOc(ayudas.CasoConServidor):
         self.imap.comandos.clear()
         self.assertEqual(self._revisar()["nuevos"], 0)
         self.assertEqual([c for c in self.imap.comandos if c[0] == "FETCH" and "BODY.PEEK[]" in c[2]], [])
+
+    def test_asuntos_reales_de_compras(self):
+        coincide = correo._asunto_coincide
+        for asunto in ("NOTIFICACIÓN DE OC N° 4500605585 – Adquisición de insumos para", "NOTIFICACION OC 4500594643",
+                       "Notificacion de O.C. 4500605579", "RV: NOTIFICACIÓN DE OC N° 4500605585", "RE: FW: notificación oc"):
+            self.assertTrue(coincide(asunto, "NOTIFICACION OC"), asunto)
+        for asunto in ("CORRECCIÓN DE CARGA EN SII Y SOLICITUD DE REMITO - OC 4500605585", "Preparación del stock",
+                       "RV: cliente 502586 - OC - PROPATO", "Re: otra cosa", "Notificación de pago OC 4500"):
+            self.assertFalse(coincide(asunto, "NOTIFICACION OC"), asunto)
+
+    def test_el_pdf_que_no_es_la_oc_queda_descartado(self):
+        imap = ImapFalso({
+            "20": mail(20, "NOTIFICACIÓN DE OC N° 4500594643 – Adquisición de telas",
+                       [("DI-2026-115453.pdf", pdf_prueba.pdf_desde_texto("DISPOSICION DI-2026-115453 Apruébase", fuente="cid")),
+                        ("OC - MACATEX.pdf", pdf_oc(MACATEX))]),
+            "21": mail(21, "CORRECCIÓN DE CARGA EN SII - OC 4500594643", [("otro.pdf", pdf_oc(EFIA))]),
+        })
+        self.assertEqual(self._revisar(imap)["nuevos"], 1)
+        bandeja = negocio.listar_correo_oc(self.con, "todos")
+        self.assertEqual(sorted((x["archivo"], x["estado"]) for x in bandeja),
+                         [("DI-2026-115453.pdf", "DESCARTADO"), ("OC - MACATEX.pdf", "NUEVO")])
 
     def test_clave_rechazada(self):
         with self.assertRaises(correo.ErrorCorreo) as error:

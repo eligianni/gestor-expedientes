@@ -66,8 +66,11 @@
       </section>
 
       <section id="pantalla-calendario" aria-labelledby="titulo-calendario" hidden>
-        <h1 id="titulo-calendario">Calendario</h1>
-        <form id="calendario-filtros" class="panel formulario filtros" novalidate>
+        <header class="cabecera-pantalla">
+          <div><h1 id="titulo-calendario">Calendario</h1>
+            <p class="texto-suave">Qué mes de cada OC está validado, en curso o atrasado. Clic en un mes para abrir su expediente o empezarlo.</p></div>
+        </header>
+        <form id="calendario-filtros" class="panel filtros-lista" novalidate>
           <div class="campo">
             <label for="cal-anio">Año</label>
             <input id="cal-anio" type="number" min="2000" max="2100" class="entrada-corta" inputmode="numeric">
@@ -83,12 +86,12 @@
           </div>
           <div class="campo">
             <label for="cal-sap">SAP del proveedor</label>
-            <input id="cal-sap" type="text" inputmode="numeric" autocomplete="off">
+            <input id="cal-sap" type="text" inputmode="numeric" autocomplete="off" class="entrada-corta">
           </div>
-          <div class="acciones"><button type="submit">Ver calendario</button></div>
+          <button type="submit">Ver calendario</button>
         </form>
-        <div id="leyenda-calendario" class="panel leyenda" aria-label="Referencias del calendario"></div>
-        <div id="calendario-tabla" class="panel"></div>
+        <div id="calendario-tabla"></div>
+        <div id="leyenda-calendario" aria-label="Referencias del calendario"></div>
       </section>
 
       <section id="pantalla-oc" aria-labelledby="titulo-oc" hidden>

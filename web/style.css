@@ -344,24 +344,26 @@ a.boton.secundario:hover { background: var(--superficie-hundida); }
 input[aria-invalid="true"] { border-color: var(--error); }
 @media (prefers-reduced-motion: reduce) { a.boton { transition: none; } }
 
-/* Calendario: cada estado lleva color y letra; las marcas, borde o símbolo. */
-.calendario { width: auto; }
-.calendario .cal-mes { text-align: center; min-width: 48px; }
-.calendario .cal-oc { text-align: left; min-width: 220px; font-weight: 400; font-size: 14px; text-transform: none; letter-spacing: 0; color: var(--texto);
-  background: var(--superficie); }
-.cal-celda { text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; border: 2px solid var(--superficie);
-  border-radius: 8px; cursor: pointer; transition: background-color 120ms ease-out; }
-.cal-celda:focus-visible { outline: 3px solid var(--foco); outline-offset: 2px; }
+/* Calendario: como el tablero de Centralizadas. Cada estado lleva color suave y letra; las marcas, borde o símbolo. */
+.calendario .cal-mes { min-width: 48px; }
+.calendario th.cal-oc { font-weight: 400; color: var(--texto); background: var(--superficie); max-width: 460px; overflow: hidden;
+  text-overflow: ellipsis; }
+.calendario th.cal-oc .enlace { font-weight: 600; }
+.calendario th.cal-oc .pastilla { margin-left: 6px; }
+.cal-celda { cursor: pointer; transition: background-color 120ms ease-out; }
+.cal-celda:hover { filter: brightness(0.96); }
+.cal-celda:focus-visible { outline: 3px solid var(--foco); outline-offset: -3px; }
 .cal-fuera { background: var(--neutro-fondo); color: var(--texto-suave); cursor: default; }
-.cal-validado { background: var(--exito); color: var(--primario-texto); }
-.cal-en_curso { background: var(--info); color: var(--primario-texto); }
-.cal-pendiente_motivo { background: var(--violeta); color: var(--primario-texto); }
+.cal-fuera:hover { filter: none; }
+.cal-validado { background: var(--exito-fondo); color: var(--exito); }
+.cal-en_curso { background: var(--info-fondo); color: var(--info); }
+.cal-pendiente_motivo { background: var(--violeta-fondo); color: var(--violeta); }
 .cal-pendiente_en_plazo { background: var(--pendiente-plazo); color: var(--texto); }
-.cal-atrasado { background: var(--error); color: var(--primario-texto); }
-.cal-sin_iniciar { background: var(--superficie); color: var(--texto); box-shadow: inset 0 0 0 1px var(--borde-fuerte); }
-.cal-vence_pronto > th, .cal-vence_pronto > td { border-top: 2px solid var(--naranja); border-bottom: 2px solid var(--naranja); }
-.cal-vence_pronto > th { border-left: 4px solid var(--naranja); }
-.cal-aviso-vence { color: var(--naranja); font-weight: 600; }
+.cal-atrasado { background: var(--error-fondo); color: var(--error); }
+.cal-sin_iniciar { background: var(--superficie); color: var(--texto-suave); }
+.cal-vence_pronto > th.cal-oc { box-shadow: inset 4px 0 0 var(--naranja); }
+.cal-marca-vence_pronto { box-shadow: inset 0 0 0 2px var(--naranja); color: var(--naranja); background: var(--superficie); }
+.cal-marca-entrega_enviada, .cal-marca-centralizada_enviada { background: var(--superficie); color: var(--texto); box-shadow: inset 0 0 0 1px var(--borde-fuerte); }
 .leyenda { margin-bottom: 20px; }
 .titulo-chico { font-size: 15px; font-weight: 650; margin: 0 0 12px; }
 .lista-leyenda { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0; padding: 0; list-style: none; font-size: 14px; }
@@ -370,7 +372,6 @@ input[aria-invalid="true"] { border-color: var(--error); }
   border: 1px solid var(--borde); border-radius: 6px; font-weight: 700; }
 .cal-marca-vence_pronto { border: 2px solid var(--naranja); color: var(--naranja); background: var(--superficie); }
 .cal-marca-entrega_enviada, .cal-marca-centralizada_enviada { background: var(--superficie); color: var(--texto); }
-@media (prefers-reduced-motion: reduce) { .cal-celda { transition: none; } }
 
 /* Alertas de Inicio: ícono y palabra por urgencia, además del color. */
 .lista-alertas { display: flex; flex-direction: column; gap: 8px; margin: 0 0 16px; padding: 0; list-style: none; }
@@ -891,3 +892,16 @@ table.tabla-lista td { height: 56px; padding: 4px 12px; }
 .tabla-lista .col-numero { width: 1%; white-space: nowrap; text-align: left; padding-left: 16px; }
 .tabla-lista .col-numero .enlace { font-weight: 600; }
 section.con-ficha #oc-filtros { display: none; }
+@media (prefers-reduced-motion: reduce) { .cal-celda { transition: none; } }
+/* Listas en un solo renglón: la primera columna y el objeto toman su parte del ancho y lo largo se corta con «…»
+   (el texto entero, al pasar el mouse); el resto de las columnas, lo que necesitan */
+.tabla-lista td.principal, .tabla-lista td.recorte { max-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tabla-lista td.principal { width: 40%; }
+.tabla-lista td.recorte { width: 22%; min-width: 0; }
+.tabla-lista td.izq:not(.principal):not(.recorte) { min-width: 140px; }
+.tabla-lista td, .tabla-lista th { white-space: nowrap; }
+.tabla-lista td.col-etiquetas { white-space: normal; min-width: 150px; }
+.tabla-lista .etiquetas .pastilla { white-space: nowrap; }
+.cabecera-pantalla > div:first-child { flex: 1 1 420px; min-width: 0; }
+.cabecera-pantalla .acciones { flex-wrap: nowrap; }
+.tabla-lista th:not(.izq) { width: 1%; }
