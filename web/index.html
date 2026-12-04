@@ -54,6 +54,10 @@
     </nav>
 
     <main id="contenido" tabindex="-1">
+      <div class="barra-arriba">
+        <button type="button" id="nav-atras" class="secundario" title="Volver a la pantalla anterior (Alt ←)" disabled>‹ Atrás</button>
+        <button type="button" id="nav-menu" class="secundario" aria-pressed="false" title="Ocultar el menú lateral (Ctrl B)">☰ Ocultar menú</button>
+      </div>
       <div id="avisos" aria-live="polite"></div>
 
       <section id="pantalla-inicio" aria-labelledby="titulo-inicio">
@@ -88,16 +92,27 @@
       </section>
 
       <section id="pantalla-oc" aria-labelledby="titulo-oc" hidden>
-        <h1 id="titulo-oc">Órdenes de compra</h1>
-        <p class="texto-suave">Esta pantalla todavía no está disponible.</p>
+        <header class="cabecera-pantalla">
+          <div><h1 id="titulo-oc">Órdenes de compra</h1>
+            <p class="texto-suave">OC del efector importadas del z_compras2 o cargadas desde su PDF; consumo y validaciones de cada una.</p></div>
+          <div class="acciones" id="oc-acciones"></div>
+        </header>
       </section>
 
       <section id="pantalla-expedientes" aria-labelledby="titulo-expedientes" hidden>
-        <h1 id="titulo-expedientes">Expedientes</h1>
+        <header class="cabecera-pantalla">
+          <div><h1 id="titulo-expedientes">Expedientes</h1>
+            <p class="texto-suave">Expedientes de pago del efector: remitos, certificado, factura, GDE y entrega.</p></div>
+          <div class="acciones"><button type="button" id="expediente-nuevo">+ Nuevo expediente</button></div>
+        </header>
         <div id="expedientes-lista-bloque">
           <div id="expedientes-pendientes"></div>
           <div id="expedientes-servicios-casph"></div>
-          <form id="expedientes-filtros" class="panel formulario filtros" novalidate>
+          <form id="expedientes-filtros" class="panel filtros-lista" novalidate>
+            <div class="campo campo-buscar">
+              <label for="filtro-texto">Buscar</label>
+              <input id="filtro-texto" type="search" autocomplete="off" placeholder="N°, OC, proveedor o factura">
+            </div>
             <div class="campo">
               <label for="filtro-estado">Estado</label>
               <select id="filtro-estado">
@@ -115,17 +130,14 @@
               </select>
             </div>
             <div class="campo">
-              <label for="filtro-periodo">Período (AAAA-MM)</label>
-              <input id="filtro-periodo" type="text" inputmode="numeric" placeholder="2026-08">
+              <label for="filtro-periodo">Período</label>
+              <input id="filtro-periodo" type="text" inputmode="numeric" placeholder="AAAA-MM" class="entrada-corta">
             </div>
             <div class="campo">
-              <label for="filtro-sap">N° SAP del proveedor</label>
-              <input id="filtro-sap" type="text" inputmode="numeric">
+              <label for="filtro-sap">SAP del proveedor</label>
+              <input id="filtro-sap" type="text" inputmode="numeric" class="entrada-corta">
             </div>
-            <div class="acciones">
-              <button type="submit">Filtrar</button>
-              <button type="button" id="expediente-nuevo" class="secundario">Nuevo expediente</button>
-            </div>
+            <button type="submit">Filtrar</button>
           </form>
           <div id="expedientes-lista"><p>Cargando…</p></div>
         </div>
@@ -181,16 +193,18 @@
       </section>
 
       <section id="pantalla-centralizadas" aria-labelledby="titulo-centralizadas" hidden>
-        <h1 id="titulo-centralizadas">Centralizadas</h1>
-        <p class="texto-suave">Validación de los servicios centralizados, por OC, efector y mes: remitos, certificado de validación,
-          IF del certificado firmado y Nota a Central. La factura y el SII los hace Nivel Central.</p>
+        <header class="cabecera-pantalla">
+          <div><h1 id="titulo-centralizadas">Centralizadas</h1>
+            <p class="texto-suave">Validación de los servicios centralizados, por OC, efector y mes: remitos, certificado de validación,
+              IF del certificado firmado y Nota a Central. La factura y el SII los hace Nivel Central.</p></div>
+        </header>
         <div id="centralizadas-comunes"></div>
-        <form id="centralizadas-filtros" class="panel formulario filtros" novalidate>
+        <form id="centralizadas-filtros" class="panel filtros-lista" novalidate>
           <div class="campo">
             <label for="central-anio">Año</label>
             <input id="central-anio" type="text" inputmode="numeric" class="entrada-corta" autocomplete="off">
           </div>
-          <div class="acciones"><button type="submit">Ver centralizadas</button></div>
+          <button type="submit">Ver centralizadas</button>
         </form>
         <div id="centralizadas-tabla"></div>
         <form id="centralizadas-importar" class="panel formulario" novalidate>
@@ -217,17 +231,28 @@
       </section>
 
       <section aria-labelledby="titulo-proveedores" id="pantalla-proveedores" hidden>
-        <h1 id="titulo-proveedores">Proveedores</h1>
+        <header class="cabecera-pantalla">
+          <div><h1 id="titulo-proveedores">Proveedores</h1>
+            <p class="texto-suave">Datos de contacto, OC, expedientes y comunicaciones de cada proveedor.</p></div>
+        </header>
         <div id="proveedores-contenido"></div>
       </section>
 
       <section aria-labelledby="titulo-comunicaciones" id="pantalla-comunicaciones" hidden>
-        <h1 id="titulo-comunicaciones">Comunicaciones</h1>
+        <header class="cabecera-pantalla">
+          <div><h1 id="titulo-comunicaciones">Comunicaciones</h1>
+            <p class="texto-suave">Consultas y reclamos con los proveedores: lo que falta responder sale en Inicio pasado el plazo.</p></div>
+          <div class="acciones"><button type="button" id="com-nueva">+ Nueva comunicación</button></div>
+        </header>
         <div id="comunicaciones-contenido"></div>
       </section>
 
       <section id="pantalla-entregas" aria-labelledby="titulo-entregas" hidden>
-        <h1 id="titulo-entregas">Entregas</h1>
+        <header class="cabecera-pantalla">
+          <div><h1 id="titulo-entregas">Entregas</h1>
+            <p class="texto-suave">Expedientes firmados que se envían juntos a Contabilidad: IF, pase y factura en SAP.</p></div>
+          <div class="acciones"><button type="button" id="entrega-nueva">+ Nueva entrega</button></div>
+        </header>
         <div id="entregas-contenido"></div>
         <div id="entrega-detalle"></div>
       </section>

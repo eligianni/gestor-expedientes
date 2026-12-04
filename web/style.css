@@ -147,8 +147,10 @@ input:focus, select:focus, textarea:focus { outline: 3px solid var(--foco); outl
   font-size: 14px;
 }
 .menu button:hover { background: #EEF0F4; color: var(--texto); }
-.menu button[aria-current="page"] { background: var(--superficie); color: var(--texto); font-weight: 650;
-  box-shadow: 0 0 0 1px var(--borde-fuerte), 0 1px 2px rgba(26, 31, 54, 0.05); }
+/* La pantalla en la que estás: en azul, con una rayita a la izquierda (además del peso de la letra) */
+.menu button[aria-current="page"], .menu button[aria-current="page"]:hover { background: var(--primario-suave); color: var(--primario);
+  font-weight: 650; box-shadow: inset 3px 0 0 var(--primario); }
+.menu button[aria-current="page"] .menu-ic { opacity: 1; }
 .menu-ic { width: 16px; text-align: center; opacity: 0.7; }
 .menu-cuenta { margin-left: auto; font-size: 12px; font-weight: 500; color: var(--texto-tenue); }
 .menu-cuenta.alerta { min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--error); color: var(--primario-texto);
@@ -854,3 +856,38 @@ a.boton-enlace:focus-visible { outline: 3px solid var(--foco); outline-offset: 2
 .dato-nota { display: block; font-size: 12px; }
 .texto-exito { color: var(--exito); font-weight: 500; }
 @media (prefers-reduced-motion: reduce) { a.boton-enlace { transition: none; } }
+
+/* --- Listas unificadas (Expedientes, OC, Entregas, Proveedores, Comunicaciones, Centralizadas) ---
+   cabecera (título, descripción y acción principal) · filtros en una fila · vistas, cantidad y exportes · tabla pareja */
+.barra-arriba { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+.barra-arriba button { padding: 6px 12px; font-size: 13px; }
+body.sin-menu .menu { display: none; }
+.cabecera-pantalla { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 16px;
+  padding-bottom: 14px; margin-bottom: 20px; border-bottom: 1px solid var(--borde); }
+.cabecera-pantalla h1 { margin: 0 0 4px; }
+.cabecera-pantalla p { margin: 0; max-width: 920px; }
+.cabecera-pantalla .acciones { margin-left: auto; }
+section.con-ficha .cabecera-pantalla p, section.con-ficha .cabecera-pantalla .acciones { display: none; }
+.filtros-lista { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; padding: 16px 20px; margin-bottom: 16px; }
+.filtros-lista .campo { margin: 0; min-width: 120px; }
+.filtros-lista .campo label { font-size: 13px; }
+.filtros-lista .campo-buscar { flex: 0 1 340px; min-width: 220px; }
+.filtros-lista .campo-buscar input { width: 100%; }
+.filtros-lista .campo-casilla { min-height: 44px; }
+.filtros-lista .campo-casilla label { font-size: 14px; font-weight: 400; }
+.barra-lista { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 10px; }
+.barra-lista .vistas { margin: 0; }
+.barra-lista .vistas .vista { font-size: 13px; }
+.cuenta-lista { color: var(--texto-suave); font-size: 13px; }
+.barra-lista .exportes { margin: 0 0 0 auto; }
+.barra-lista .exportes a.boton { min-width: 0; padding: 6px 12px; font-size: 13px; }
+table.tabla-lista th { height: 38px; padding: 0 12px; }
+table.tabla-lista td { height: 56px; padding: 4px 12px; }
+.tabla-lista td.principal { text-align: left; }
+.tabla-lista .principal .enlace { font-weight: 600; }
+.principal .sec { color: var(--texto-suave); }
+.tabla-lista td.ir { width: 28px; padding: 0 14px 0 0; color: var(--texto-tenue); font-size: 18px; }
+.tabla-lista tr:hover td.ir { color: var(--primario); }
+.tabla-lista .col-numero { width: 1%; white-space: nowrap; text-align: left; padding-left: 16px; }
+.tabla-lista .col-numero .enlace { font-weight: 600; }
+section.con-ficha #oc-filtros { display: none; }

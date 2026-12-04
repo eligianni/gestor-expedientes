@@ -179,6 +179,7 @@ function mostrarPantalla(id, enfocar) {
   }
   limpiarAvisos();
   if (history.replaceState) history.replaceState(null, "", "#" + id);
+  notarLugar();
   if (AL_MOSTRAR[id]) AL_MOSTRAR[id]();
   if (enfocar) {
     const titulo = document.querySelector("#" + id + " h1");
@@ -186,10 +187,83 @@ function mostrarPantalla(id, enfocar) {
   }
 }
 
+// «‹ Atrás»: pila de los lugares por los que se pasó (pantalla y, si había, el expediente, la OC, la entrega o el
+// proveedor abiertos). Cada apertura o cierre llama a notarLugar(); si el lugar cambió, el anterior queda en la pila.
+const historial = [];
+const HISTORIAL_MAXIMO = 50;
+let lugarPrevio = null;
+
+function lugarActual() {
+  const p = estado.pantalla;
+  return {
+    pantalla: p,
+    exp: p === "pantalla-expedientes" && expEstado.exp ? expEstado.exp.id : null,
+    paso: expEstado.paso,
+    oc: p === "pantalla-oc" && ocEstado.ficha ? ocEstado.ficha.oc.numero : null,
+    entrega: p === "pantalla-entregas" ? entEstado.abierta : null,
+    prov: p === "pantalla-proveedores" ? provEstado.abierto : null,
+  };
+}
+
+const claveLugar = (l) => [l.pantalla, l.exp, l.oc, l.entrega, l.prov].join("|");
+
+function notarLugar() {
+  const actual = lugarActual();
+  if (lugarPrevio && claveLugar(lugarPrevio) !== claveLugar(actual)) {
+    historial.push(lugarPrevio);
+    if (historial.length > HISTORIAL_MAXIMO) historial.shift();
+  }
+  lugarPrevio = actual;
+  const boton = document.getElementById("nav-atras");
+  if (boton) boton.disabled = !historial.length;
+}
+
+function irAtras() {
+  const lugar = historial.pop();
+  if (!lugar) return;
+  lugarPrevio = lugar;
+  limpiarAvisos();
+  if (lugar.pantalla === "pantalla-expedientes") {
+    Object.assign(expEstado, { exp: lugar.exp ? { id: lugar.exp } : null, ficha: null, paso: lugar.paso });
+  } else if (lugar.pantalla === "pantalla-oc") {
+    ocEstado.ficha = lugar.oc ? { oc: { numero: lugar.oc } } : null;
+    const detalle = document.getElementById("oc-detalle");
+    if (!lugar.oc && detalle) vaciar(detalle);
+  } else if (lugar.pantalla === "pantalla-entregas") {
+    Object.assign(entEstado, { abierta: lugar.entrega, editando: null, abiertos: new Set() });
+  } else if (lugar.pantalla === "pantalla-proveedores") {
+    provEstado.abierto = lugar.prov;
+  }
+  mostrarPantalla(lugar.pantalla, true);
+}
+
+/** Oculta o muestra el menú lateral (la tabla usa todo el ancho); queda recordado en esta PC. */
+function alternarMenu(ocultar) {
+  const oculto = document.body.classList.toggle("sin-menu", ocultar);
+  const boton = document.getElementById("nav-menu");
+  boton.textContent = oculto ? "☰ Mostrar menú" : "☰ Ocultar menú";
+  boton.setAttribute("aria-pressed", oculto ? "true" : "false");
+  boton.title = (oculto ? "Mostrar" : "Ocultar") + " el menú lateral (Ctrl B)";
+  try { localStorage.setItem("gestor.menuOculto", oculto ? "1" : "0"); } catch (error) { /* sin localStorage */ }
+}
+
+function iniciarBarraArriba() {
+  document.getElementById("nav-atras").addEventListener("click", irAtras);
+  document.getElementById("nav-menu").addEventListener("click", () => alternarMenu());
+  let oculto = false;
+  try { oculto = localStorage.getItem("gestor.menuOculto") === "1"; } catch (error) { /* nada */ }
+  if (oculto) alternarMenu(true);
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "b") { e.preventDefault(); alternarMenu(); }
+    else if (e.altKey && e.key === "ArrowLeft" && !document.querySelector("dialog[open]")) { e.preventDefault(); irAtras(); }
+  });
+}
+
 function iniciarNavegacion() {
   for (const boton of document.querySelectorAll(".menu button[data-pantalla]")) {
     boton.addEventListener("click", () => mostrarPantalla(boton.dataset.pantalla, true));
   }
+  iniciarBarraArriba();
   const inicial = (location.hash || "").slice(1);
   mostrarPantalla(inicial.startsWith("pantalla-") ? inicial : "pantalla-inicio", false);
 }
@@ -587,28 +661,65 @@ function iconoPdf() {
 
 // --- Órdenes de compra -------------------------------------------------------
 
-const ocEstado = { ficha: null };
+const ocEstado = { ficha: null, vista: "vigentes" };
+
+// --- Listas: piezas comunes (cabecera en index.html, barra de vistas y tabla pareja con la fila entera clicable) ------
+
+/** Barra de una lista: vistas [[clave, texto, cuenta]], la cantidad que se ve y, si hay, los botones de exporte. */
+function barraLista(vistas, actual, alElegir, cuenta, exportes, rotulo) {
+  return el("div", { clase: "barra-lista" },
+    vistas ? el("div", { clase: "vistas", role: "tablist", "aria-label": rotulo || "Vistas" }, ...vistas.map(([clave, texto, n]) =>
+      el("button", { type: "button", role: "tab", clase: "vista", "aria-selected": clave === actual ? "true" : "false",
+        onclick: () => alElegir(clave) }, texto, n === undefined ? null : el("span", { clase: "vista-cuenta", texto: String(n) })))) : null,
+    cuenta ? el("span", { clase: "cuenta-lista", texto: cuenta }) : null,
+    exportes || null);
+}
+
+/** Tabla de lista: encabezados [texto, clase]; al final, la columna «›» que indica que la fila se abre. */
+function tablaLista(encabezados, filas) {
+  return el("div", { clase: "tabla-desplazable" }, el("table", { clase: "tabla-lista" },
+    el("thead", {}, el("tr", {}, ...encabezados.map(([t, cl]) => el("th", { scope: "col", clase: cl || null, texto: t })),
+      el("th", { scope: "col" }, el("span", { clase: "solo-lectores", texto: "Abrir" })))),
+    el("tbody", {}, ...filas)));
+}
+
+/** Fila que se abre con un clic en cualquier parte (salvo si se está seleccionando texto para copiar). */
+function filaLista(abrir, ...celdas) {
+  return el("tr", { clase: "fila-clic", onclick: abrir }, ...celdas, el("td", { clase: "ir", "aria-hidden": "true", texto: "›" }));
+}
+
+/** Primera columna: «OC 4500… · PROVEEDOR» o «N° 6 · PROVEEDOR»; el enlace es lo que se enfoca con el teclado. */
+function celdaPrincipal(texto, etiqueta, secundario, abrir, ...extra) {
+  return el("td", { clase: "izq principal" },
+    el("button", { type: "button", clase: "enlace", texto, "aria-label": etiqueta, onclick: (e) => { e.stopPropagation(); abrir(); } }),
+    secundario ? el("span", { clase: "sec", texto: " · " + secundario }) : null, ...extra);
+}
+
+const cuentaDe = (n, uno, varios) => n + " " + (n === 1 ? uno : varios);
 
 function contenedorOC() {
   const seccion = document.getElementById("pantalla-oc");
   let raiz = document.getElementById("oc-raiz");
   if (!raiz) {
-    for (const p of seccion.querySelectorAll(":scope > p")) p.remove();
-    const buscar = entrada("", { id: "oc-buscar", type: "search", placeholder: "N° de OC, SAP, proveedor u objeto" });
-    const filtros = el("form", { clase: "panel formulario", id: "oc-filtros", onsubmit: (e) => { e.preventDefault(); cerrarFichaOC(); } },
-      el("div", { clase: "grilla-filtros" },
-        el("div", { clase: "campo" }, el("label", { for: "oc-buscar", texto: "Buscar" }), buscar),
-        el("div", { clase: "campo" }, el("label", { for: "oc-area", texto: "Área a cargo" }),
-          Object.assign(selector("", [["", "Todas"]]), { id: "oc-area", onchange: () => cerrarFichaOC() }))),
-      casilla("oc-excluidas", "Mostrar también las OC excluidas", false),
-      el("div", { clase: "acciones" },
-        el("button", { type: "submit", texto: "Buscar" }),
-        el("button", { type: "button", id: "oc-nueva", "aria-label": "Nueva OC desde su PDF",
-          title: "Elegí uno o varios PDF de OC", onclick: () => document.getElementById("oc-nueva-archivo").click() }, iconoPdf(), "Nueva OC"),
-        el("button", { type: "button", clase: "enlace", texto: "Sin PDF (escaneada): cargar a mano", onclick: mostrarAltaOC })),
-      el("input", { type: "file", id: "oc-nueva-archivo", accept: "application/pdf,.pdf", multiple: true, hidden: true,
-        "aria-label": "PDF de las OC nuevas (podés elegir varios)",
-        onchange: (e) => { const archivos = Array.from(e.target.files); e.target.value = ""; if (archivos.length) procesarPdfsOC(archivos); } }));
+    const archivo = el("input", { type: "file", id: "oc-nueva-archivo", accept: "application/pdf,.pdf", multiple: true, hidden: true,
+      "aria-label": "PDF de las OC nuevas (podés elegir varios)",
+      onchange: (e) => { const archivos = Array.from(e.target.files); e.target.value = ""; if (archivos.length) procesarPdfsOC(archivos); } });
+    vaciar(document.getElementById("oc-acciones"),
+      el("button", { type: "button", clase: "secundario", texto: "Sin PDF: cargar a mano", title: "Para las OC escaneadas", onclick: mostrarAltaOC }),
+      el("button", { type: "button", id: "oc-nueva", "aria-label": "Nueva OC desde su PDF",
+        title: "Elegí uno o varios PDF de OC", onclick: () => archivo.click() }, iconoPdf(), "Nueva OC (PDF)"),
+      archivo);
+    const buscar = entrada("", { id: "oc-buscar", type: "search", placeholder: "N° de OC, SAP, proveedor u objeto", autocomplete: "off" });
+    const tipo = Object.assign(selector("", [["", "Todos"], ["SERVICIO", "Servicio"], ["BIEN", "Bien"], ["PROVISION", "Provisión"]]),
+      { id: "oc-tipo", onchange: () => cerrarFichaOC() });
+    const filtros = el("form", { clase: "panel filtros-lista", id: "oc-filtros", novalidate: true,
+      onsubmit: (e) => { e.preventDefault(); cerrarFichaOC(); } },
+      el("div", { clase: "campo campo-buscar" }, el("label", { for: "oc-buscar", texto: "Buscar" }), buscar),
+      el("div", { clase: "campo" }, el("label", { for: "oc-area", texto: "Área a cargo" }),
+        Object.assign(selector("", [["", "Todas"]]), { id: "oc-area", onchange: () => cerrarFichaOC() })),
+      el("div", { clase: "campo" }, el("label", { for: "oc-tipo", texto: "Tipo" }), tipo),
+      casilla("oc-excluidas", "Mostrar excluidas", false),
+      el("button", { type: "submit", texto: "Buscar" }));
     raiz = el("div", { id: "oc-raiz" }, filtros, el("div", { id: "oc-correo" }), el("div", { id: "oc-detalle" }),
       el("div", { id: "oc-lista" }));
     seccion.append(raiz);
@@ -626,8 +737,19 @@ function cargarOC() {
   }
 }
 
+// Vistas de la lista de OC: [clave, título, filtro]. «Vigentes»: no cerradas y con la vigencia sin terminar (los bienes, hasta
+// que se consumen); «Por vencer»: terminan en los próximos 60 días.
+const VISTAS_OC = [
+  ["vigentes", "Vigentes", (oc, hoy) => !oc.cerrada && !oc.cerrada_sap && (oc.tipo === "BIEN" || !oc.vig_hasta || oc.vig_hasta >= hoy)],
+  ["pendientes", "Acciones pendientes", (oc) => !oc.excluida && faltantesOC(oc).length > 0],
+  ["por_vencer", "Por vencer", (oc, hoy, limite) => !oc.cerrada && !oc.cerrada_sap && oc.tipo !== "BIEN" && Boolean(oc.vig_hasta)
+    && oc.vig_hasta >= hoy && oc.vig_hasta <= limite],
+  ["todas", "Todas", () => true],
+];
+
 async function listarOC() {
   contenedorOC();
+  modoFicha("pantalla-oc", Boolean(ocEstado.ficha));
   const lista = document.getElementById("oc-lista");
   lista.hidden = Boolean(ocEstado.ficha);  // con la ficha abierta, la lista queda oculta
   cargando(lista);
@@ -638,36 +760,41 @@ async function listarOC() {
   if (document.getElementById("oc-excluidas").checked) parametros.set("excluidas", "1");
   const area = document.getElementById("oc-area").value;
   if (area) parametros.set("area", area);
+  const tipo = document.getElementById("oc-tipo").value;
   pintarBandejaCorreo();
-  const ocs = await api("GET", "/api/oc?" + parametros.toString());
-  if (!ocs) { vaciar(lista); return; }
+  const todas = await api("GET", "/api/oc?" + parametros.toString());
+  if (!todas) { vaciar(lista); return; }
+  const ocs = tipo ? todas.filter((oc) => oc.tipo === tipo) : todas;
   if (!ocs.length) {
-    vaciar(lista, el("p", { clase: "texto-suave", texto: texto || area
+    vaciar(lista, el("p", { clase: "texto-suave", texto: texto || area || tipo
       ? "No hay OC que coincidan con la búsqueda."
       : "Todavía no hay OC. Importá un z_compras2 desde la pantalla Importar." }));
     return;
   }
-  const filas = ocs.map((oc) => el("tr", {},
-    el("td", {}, el("div", { clase: "oc-con-lapiz" },
-      el("button", { type: "button", clase: "secundario boton-celda", texto: oc.numero,
-        "aria-label": "Ver la OC " + oc.numero, onclick: () => abrirFichaOC(oc.numero) }),
-      botonLapiz("Editar los datos de la OC " + oc.numero, () => abrirDialogoEditarOC(oc.numero)))),
-    el("td", { texto: (oc.efectores && oc.efectores.length ? oc.efectores : [oc.efector]).join(" · ") }),
-    el("td", { clase: "izq", texto: oc.razon_social + " (SAP " + oc.sap + ")" }),
-    el("td", { clase: "izq", texto: oc.objeto || "—" }),
-    el("td", { texto: TIPOS_OC_TEXTO[oc.tipo] || oc.tipo }),
-    el("td", {}, observacionesOC(oc)),
-    el("td", { clase: "sin-corte", texto: vigenciaCorta(oc) }),
-    el("td", { clase: "numero", texto: oc.renglones }),
-    el("td", { clase: "numero sin-corte", texto: formatoPesos(oc.importe_centavos) })));
-  const encabezados = [["OC"], ["Efector"], ["Proveedor", "izq"], ["Objeto", "izq"], ["Tipo"], ["Observaciones"], ["Vigencia"],
-    ["Renglones"], ["Importe $"]];
+  const hoy = hoyIso();
+  const limite = new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10);
+  const vista = VISTAS_OC.find(([clave]) => clave === ocEstado.vista) || VISTAS_OC[0];
+  const visibles = ocs.filter((oc) => vista[2](oc, hoy, limite));
+  const ambos = estado.efector === "Ambos";
+  const filas = visibles.map((oc) => {
+    const abrir = () => abrirFichaOC(oc.numero);
+    return filaLista(abrir,
+      celdaPrincipal("OC " + oc.numero, "Ver la OC " + oc.numero, oc.razon_social, abrir),
+      ambos ? el("td", { texto: (oc.efectores && oc.efectores.length ? oc.efectores : [oc.efector]).join(" · ") }) : null,
+      el("td", { texto: TIPOS_OC_TEXTO[oc.tipo] || oc.tipo }),
+      el("td", { clase: "izq", texto: oc.objeto || "—" }),
+      el("td", { clase: "sin-corte", texto: vigenciaCorta(oc) }),
+      el("td", { clase: "numero", texto: oc.renglones }),
+      el("td", { clase: "numero sin-corte", texto: formatoPesos(oc.importe_centavos) }),
+      el("td", {}, observacionesOC(oc)));
+  });
+  const encabezados = [["OC", "izq"], ambos ? ["Efector"] : null, ["Tipo"], ["Objeto", "izq"], ["Vigencia"], ["Renglones"], ["Importe $"],
+    ["Observaciones"]].filter(Boolean);
   vaciar(lista,
-    botonesExporte("seguimiento-oc", { efector: estado.efector === "Ambos" ? "" : estado.efector, q: texto }, "del seguimiento de OC"),
-    el("p", { clase: "texto-suave", texto: ocs.length + (ocs.length === 1 ? " OC" : " OC") }),
-    el("div", { clase: "tabla-desplazable" }, el("table", { clase: "tabla-lista" },
-      el("thead", {}, el("tr", {}, ...encabezados.map(([t, c]) => el("th", { scope: "col", clase: c || null, texto: t })))),
-      el("tbody", {}, ...filas))));
+    barraLista(VISTAS_OC.map(([clave, titulo, filtro]) => [clave, titulo, ocs.filter((oc) => filtro(oc, hoy, limite)).length]), vista[0],
+      (clave) => { ocEstado.vista = clave; listarOC(); }, cuentaDe(visibles.length, "OC", "OC"),
+      botonesExporte("seguimiento-oc", { efector: ambos ? "" : estado.efector, q: texto }, "del seguimiento de OC"), "Vistas de OC"),
+    visibles.length ? tablaLista(encabezados, filas) : el("p", { clase: "texto-suave", texto: "No hay OC en esta vista." }));
 }
 
 const TIPOS_OC_TEXTO = { SERVICIO: "Servicio", BIEN: "Bien", PROVISION: "Provisión" };
@@ -721,6 +848,8 @@ async function abrirFichaOC(numero) {
 
 function cerrarFichaOC() {
   ocEstado.ficha = null;
+  modoFicha("pantalla-oc", false);
+  notarLugar();
   document.getElementById("oc-lista").hidden = false;
   vaciar(document.getElementById("oc-detalle"));
   listarOC();
@@ -896,6 +1025,8 @@ function pintarFichaOC(ficha) {
     : el("p", { clase: "texto-suave", texto: central ? "Todavía no hay validaciones de esta OC." : "Todavía no hay expedientes para esta OC." }));
   vaciar(document.getElementById("oc-detalle"), el("div", { clase: "panel" }, ...partes));
   document.getElementById("oc-lista").hidden = true;
+  modoFicha("pantalla-oc", true);
+  notarLugar();
   const bandeja = document.getElementById("oc-correo");
   if (bandeja) bandeja.hidden = true;
   for (const [ef, destino] of consumos) pintarConsumoOC(oc.numero, destino, ef);
@@ -2105,6 +2236,8 @@ function mostrarLista() {
   expEstado.ficha = null;
   document.getElementById("asistente").hidden = true;
   document.getElementById("expedientes-lista-bloque").hidden = false;
+  modoFicha("pantalla-expedientes", false);
+  notarLugar();
   estado.recargar = cargarExpedientes;
   listarPendientes();
   pintarServiciosCasph();
@@ -2120,8 +2253,12 @@ async function listarExpedientes() {
     const valor = document.getElementById(id).value.trim();
     if (valor) parametros.set(clave, valor);
   }
-  const expedientes = await api("GET", "/api/expedientes?" + parametros.toString());
-  if (!expedientes) { vaciar(lista); return; }
+  const todos = await api("GET", "/api/expedientes?" + parametros.toString());
+  if (!todos) { vaciar(lista); return; }
+  // Buscar: N°, OC, proveedor o factura (sin tildes ni mayúsculas).
+  const buscado = normalizarBusqueda(document.getElementById("filtro-texto").value);
+  const expedientes = buscado ? todos.filter((x) => normalizarBusqueda([x.id, x.oc, x.razon_social, x.factura, x.sap].join(" "))
+    .includes(buscado)) : todos;
   if (!expedientes.length) {
     vaciar(lista, el("p", { clase: "texto-suave", texto: "No hay expedientes con esos filtros." }));
     return;
@@ -2130,10 +2267,14 @@ async function listarExpedientes() {
   const vista = VISTAS_EXPEDIENTES.find(([clave]) => clave === expEstado.vista) || VISTAS_EXPEDIENTES[0];
   const visibles = expedientes.filter(vista[2]);
   vaciar(lista,
-    el("div", { clase: "vistas", role: "tablist", "aria-label": "Vistas de expedientes" }, ...VISTAS_EXPEDIENTES.map(([clave, texto]) =>
-      el("button", { type: "button", role: "tab", clase: "vista", "aria-selected": clave === vista[0] ? "true" : "false",
-        onclick: () => { expEstado.vista = clave; listarExpedientes(); } }, texto, el("span", { clase: "vista-cuenta", texto: String(cuentas[clave]) })))),
+    barraLista(VISTAS_EXPEDIENTES.map(([clave, texto]) => [clave, texto, cuentas[clave]]), vista[0],
+      (clave) => { expEstado.vista = clave; listarExpedientes(); }, cuentaDe(visibles.length, "expediente", "expedientes"), null,
+      "Vistas de expedientes"),
     visibles.length ? tablaExpedientesLista(visibles) : el("p", { clase: "texto-suave", texto: "No hay expedientes en esta vista." }));
+}
+
+function normalizarBusqueda(texto) {
+  return String(texto || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
 }
 
 // Inicio: cuántas alertas se ven de entrada en «Para hoy» (las más urgentes primero); el resto, en «Ver N más».
@@ -2148,20 +2289,16 @@ const VISTAS_EXPEDIENTES = [
   ["todos", "Todos", () => true],
 ];
 
-/** Tabla de expedientes estilo registro: proveedor, N°, OC, período, factura, importe, instancia, avance y consultas. */
+/** Tabla de expedientes: «N° 6 · PROVEEDOR», OC, período, factura, importe, instancia, avance y consultas. */
 function tablaExpedientesLista(expedientes) {
   const filas = expedientes.map((x) => {
     const abrir = () => abrirExpedienteDesdeOC(x.id, null);
     const avance = x.avance || [];
     const hechas = avance.filter(Boolean).length;
     const actual = avance.indexOf(false);
-    return el("tr", { clase: "fila-clic", onclick: abrir },
-      el("td", { clase: "izq" }, el("span", { clase: "celda-proveedor" },
-        el("span", { clase: "iniciales", "aria-hidden": "true", texto: iniciales(x.razon_social) }),
-        el("button", { type: "button", clase: "enlace", texto: x.razon_social || "Sin proveedor", "aria-label": "Abrir el expediente " + x.id,
-          onclick: (e) => { e.stopPropagation(); abrir(); } }),
-        x.anotaciones_importantes ? signoAtencion(x.anotaciones_importantes) : null)),
-      el("td", { clase: "numero", texto: String(x.id) }),
+    return filaLista(abrir,
+      celdaPrincipal("N° " + x.id, "Abrir el expediente " + x.id, x.razon_social || "Sin proveedor", abrir,
+        x.anotaciones_importantes ? signoAtencion(x.anotaciones_importantes) : null),
       el("td", { clase: "mono", texto: x.oc || "—" }),
       el("td", { texto: x.periodo || "—" }),
       el("td", { clase: "mono sin-corte", texto: x.factura || "—" }),
@@ -2173,10 +2310,7 @@ function tablaExpedientesLista(expedientes) {
       el("td", {}, x.comunicaciones_pendientes ? el("span", { clase: "pastilla pastilla-aviso", texto: String(x.comunicaciones_pendientes) })
         : el("span", { clase: "texto-suave", texto: "—" })));
   });
-  return el("div", { clase: "tabla-desplazable" }, el("table", { clase: "tabla-registros" },
-    el("thead", {}, el("tr", {}, ...["Proveedor", "N°", "OC", "Período", "Factura", "Importe $", "Instancia", "Avance", "Consultas"]
-      .map((t) => el("th", { scope: "col", clase: t === "Proveedor" ? "izq" : null, texto: t })))),
-    el("tbody", {}, ...filas)));
+  return tablaLista([["Expediente", "izq"], ["OC"], ["Período"], ["Factura"], ["Importe $"], ["Instancia"], ["Avance"], ["Consultas"]], filas);
 }
 
 // --- Expedientes: asistente ------------------------------------------------
@@ -2261,6 +2395,12 @@ function pintarCarpeta(editando) {
 function mostrarAsistente() {
   document.getElementById("expedientes-lista-bloque").hidden = true;
   document.getElementById("asistente").hidden = false;
+  modoFicha("pantalla-expedientes", true);
+}
+
+/** Con un registro abierto (expediente, OC, entrega, proveedor) la cabecera de la lista queda solo con el título. */
+function modoFicha(seccion, abierta) {
+  document.getElementById(seccion).classList.toggle("con-ficha", Boolean(abierta));
 }
 
 function iniciales(texto) {
@@ -2654,6 +2794,7 @@ async function abrirExpediente(id, paso) {
   expEstado.solapaInicial = null;
   expEstado.solapa = "tramite";
   expEstado.exp = exp;
+  notarLugar();
   expEstado.ficha = exp.oc ? await api("GET", "/api/oc/" + encodeURIComponent(exp.oc)) : null;
   pintarEncabezadoAsistente();
   mostrarPaso(paso || pasoSegunEstado(exp));
@@ -4671,7 +4812,7 @@ function iniciarCalendario() {
 
 // --- Entregas -----------------------------------------------------------------
 
-const entEstado = { abierta: null, solapa: "expedientes", editando: null, abiertos: new Set(), verAnuladas: false };
+const entEstado = { abierta: null, solapa: "expedientes", editando: null, abiertos: new Set(), verAnuladas: false, vista: null, buscar: "" };
 
 function hoyIso() {
   const d = new Date();
@@ -4687,7 +4828,10 @@ async function cargarEntregas() {
   const contenedor = document.getElementById("entregas-contenido");
   const detalle = document.getElementById("entrega-detalle");
   estado.recargar = cargarEntregas;
+  document.getElementById("entrega-nueva").onclick = abrirDialogoNuevaEntrega;
   if (entEstado.abierta) { contenedor.hidden = true; await abrirEntrega(entEstado.abierta); return; }
+  modoFicha("pantalla-entregas", false);
+  notarLugar();
   contenedor.hidden = false;
   vaciar(detalle);
   cargando(contenedor);
@@ -4695,40 +4839,64 @@ async function cargarEntregas() {
   if (estado.efector !== "Ambos") parametros.set("efector", estado.efector);
   const datos = await api("GET", "/api/entregas?" + parametros.toString());
   if (!datos) { vaciar(contenedor); return; }
-  const efectorInicial = estado.efector === "Ambos" ? "HBI" : estado.efector;
-  const alta = el("form", { clase: "panel formulario filtros", novalidate: true, onsubmit: crearEntrega },
-    el("h2", { clase: "titulo-chico", texto: "Nueva entrega" }),
-    campoFormulario("entrega-efector", "Efector", selector(efectorInicial, [["HBI", "HBI"], ["CASPH", "CASPH"]])),
-    campoFormulario("entrega-nombre", "Nombre (opcional)", entrada("", { autocomplete: "off", placeholder: "Entrega N" })),
-    el("div", { clase: "acciones" }, el("button", { type: "submit", texto: "Crear entrega" })));
   const listos = datos.firmados_sin_entrega.length;
-  const partes = [alta, el("p", { clase: "texto-suave", texto: listos
-    ? (listos === 1 ? "1 expediente" : listos + " expedientes") + " con remito, factura y EX " + (listos === 1 ? "espera" : "esperan") + " entrega."
-    : "No hay expedientes listos para agregar a una entrega (hace falta remito, factura y el N° de expediente caratulado)." })];
   const anuladas = datos.entregas.filter((e) => e.anulada).length;
-  const visibles = datos.entregas.filter((e) => entEstado.verAnuladas || !e.anulada);
-  if (anuladas) {
-    const casillaAnuladas = el("input", { type: "checkbox", id: "entregas-ver-anuladas", checked: entEstado.verAnuladas });
-    casillaAnuladas.addEventListener("change", () => { entEstado.verAnuladas = casillaAnuladas.checked; cargarEntregas(); });
-    partes.push(el("div", { clase: "campo campo-casilla" }, casillaAnuladas,
-      el("label", { for: "entregas-ver-anuladas", texto: "Ver las entregas anuladas (" + anuladas + ")" })));
-  }
-  if (!visibles.length) {
-    partes.push(el("p", { clase: "texto-suave", texto: "Todavía no hay entregas." }));
-  } else {
-    const filas = visibles.map((e) => el("tr", { clase: "fila-clic", title: "Tramitar la entrega", onclick: () => abrirEntrega(e.id) },
-      el("td", {}, el("button", { type: "button", clase: "secundario", texto: e.efector + " " + e.numero,
-        "aria-label": "Abrir la entrega " + e.efector + " " + e.numero, onclick: (ev) => { ev.stopPropagation(); abrirEntrega(e.id); } })),
-      el("td", { clase: "izq", texto: e.nombre }),
-      el("td", {}, pastillaEntrega(e)),
+  const buscar = entrada(entEstado.buscar || "", { id: "entregas-buscar", type: "search", placeholder: "N° o nombre", autocomplete: "off" });
+  const filtros = el("form", { clase: "panel filtros-lista", novalidate: true,
+    onsubmit: (e) => { e.preventDefault(); entEstado.buscar = buscar.value.trim(); cargarEntregas(); } },
+    el("div", { clase: "campo campo-buscar" }, el("label", { for: "entregas-buscar", texto: "Buscar" }), buscar),
+    anuladas ? el("div", { clase: "campo campo-casilla" },
+      el("input", { type: "checkbox", id: "entregas-ver-anuladas", checked: entEstado.verAnuladas,
+        onchange: (e) => { entEstado.verAnuladas = e.target.checked; cargarEntregas(); } }),
+      el("label", { for: "entregas-ver-anuladas", texto: "Ver anuladas (" + anuladas + ")" })) : null,
+    el("button", { type: "submit", texto: "Buscar" }));
+  const buscado = normalizarBusqueda(entEstado.buscar);
+  const base = datos.entregas.filter((e) => (entEstado.verAnuladas || !e.anulada)
+    && (!buscado || normalizarBusqueda(e.numero + " " + (e.nombre || "") + " " + e.efector).includes(buscado)));
+  const vistas = [["abiertas", "Abiertas", (e) => e.estado !== "ENVIADA" && !e.anulada], ["enviadas", "Enviadas", (e) => e.estado === "ENVIADA"],
+    ["todas", "Todas", () => true]];
+  // Si no se eligió una vista, se abre en «Abiertas» cuando hay alguna; si no, en «Todas».
+  const elegida = entEstado.vista || (base.some(vistas[0][2]) ? "abiertas" : "todas");
+  const vista = vistas.find(([clave]) => clave === elegida) || vistas[2];
+  const visibles = base.filter(vista[2]);
+  const cuenta = cuentaDe(visibles.length, "entrega", "entregas") + " · " + (listos
+    ? cuentaDe(listos, "expediente listo", "expedientes listos") + " para agregar"
+    : "ningún expediente listo para agregar (hace falta remito, factura y el EX)");
+  const filas = visibles.map((e) => {
+    const abrir = () => abrirEntrega(e.id);
+    return filaLista(abrir,
+      el("td", { clase: "col-numero" }, el("button", { type: "button", clase: "enlace", texto: String(e.numero),
+        "aria-label": "Abrir la entrega " + e.efector + " " + e.numero, onclick: (ev) => { ev.stopPropagation(); abrir(); } })),
+      el("td", { clase: "izq", texto: e.nombre || "—" }),
+      el("td", { texto: e.efector }),
+      el("td", { clase: "numero", texto: String(e.expedientes) }),
       el("td", { texto: e.fecha_envio ? fechaCorta(e.fecha_envio) : "—" }),
-      el("td", { clase: "numero", texto: String(e.expedientes) })));
-    partes.push(el("div", { clase: "tabla-desplazable" }, el("table", {},
-      el("thead", {}, el("tr", {}, ...["Entrega", "Nombre", "Estado", "Enviada el", "Expedientes"]
-        .map((t) => el("th", { scope: "col", clase: t === "Nombre" ? "izq" : null, texto: t })))),
-      el("tbody", {}, ...filas))));
-  }
-  vaciar(contenedor, ...partes);
+      el("td", {}, pastillaEntrega(e)));
+  });
+  vaciar(contenedor, filtros,
+    barraLista(vistas.map(([clave, texto, f]) => [clave, texto, base.filter(f).length]), vista[0],
+      (clave) => { entEstado.vista = clave; cargarEntregas(); }, cuenta, null, "Vistas de entregas"),
+    visibles.length ? tablaLista([["N°", "col-numero"], ["Nombre", "izq"], ["Efector"], ["Expedientes"], ["Fecha de envío"], ["Estado"]], filas)
+      : el("p", { clase: "texto-suave", texto: datos.entregas.length ? "No hay entregas en esta vista." : "Todavía no hay entregas." }));
+}
+
+/** «+ Nueva entrega»: efector y nombre (opcional) en una ventana. */
+function abrirDialogoNuevaEntrega() {
+  const anterior = document.getElementById("dialogo-nueva-entrega");
+  if (anterior) anterior.remove();
+  const efectorInicial = estado.efector === "Ambos" ? "HBI" : estado.efector;
+  const dialogo = el("dialog", { id: "dialogo-nueva-entrega", clase: "dialogo dialogo-mediano", "aria-labelledby": "nueva-entrega-titulo" },
+    el("form", { clase: "formulario", novalidate: true, onsubmit: async (e) => { if (await crearEntrega(e)) dialogo.close(); else avisoEnDialogo(dialogo, ultimoError()); } },
+      el("div", { clase: "dialogo-encabezado" }, el("h2", { id: "nueva-entrega-titulo", texto: "Nueva entrega" }),
+        el("p", { clase: "texto-suave", texto: "Después le agregás los expedientes listos desde la entrega." })),
+      campoFormulario("entrega-efector", "Efector", selector(efectorInicial, [["HBI", "HBI"], ["CASPH", "CASPH"]])),
+      campoFormulario("entrega-nombre", "Nombre (opcional)", entrada("", { autocomplete: "off", placeholder: "Por ejemplo: diciembre" })),
+      el("div", { clase: "acciones dialogo-acciones" }, el("button", { type: "submit", texto: "Crear entrega" }),
+        el("button", { type: "button", clase: "secundario", texto: "Cancelar", onclick: () => dialogo.close() }))));
+  dialogo.addEventListener("close", () => dialogo.remove());
+  document.body.append(dialogo);
+  dialogo.showModal();
+  document.getElementById("entrega-nombre").focus();
 }
 
 function pastillaEntrega(e) {
@@ -4743,9 +4911,10 @@ async function crearEntrega(evento) {
   const entrega = await api("POST", "/api/entregas", {
     efector: document.getElementById("entrega-efector").value, nombre: document.getElementById("entrega-nombre").value.trim(),
   });
-  if (!entrega) return;
+  if (!entrega) return false;
   mostrarAviso("Entrega " + entrega.efector + " " + entrega.numero + " creada.", "exito");
   abrirEntrega(entrega.id);
+  return true;
 }
 
 function volverAEntregas() {
@@ -4781,9 +4950,11 @@ async function abrirEntrega(id) {
   const detalle = document.getElementById("entrega-detalle");
   if (entEstado.abierta !== id) Object.assign(entEstado, { editando: null, abiertos: new Set() });
   entEstado.abierta = id;
+  notarLugar();
+  modoFicha("pantalla-entregas", true);
   estado.recargar = () => abrirEntrega(id);
   const entrega = await api("GET", "/api/entregas/" + id + "/tramitacion");
-  if (!entrega) { entEstado.abierta = null; contenedor.hidden = false; return; }
+  if (!entrega) { entEstado.abierta = null; modoFicha("pantalla-entregas", false); contenedor.hidden = false; return; }
   contenedor.hidden = true;
   const lista = await api("GET", "/api/entregas?efector=" + encodeURIComponent(entrega.efector));
   const candidatos = lista ? lista.firmados_sin_entrega : [];
@@ -6186,25 +6357,32 @@ const comEstado = { filtro: "PENDIENTE" };
 async function cargarComunicaciones() {
   const contenedor = document.getElementById("comunicaciones-contenido");
   estado.recargar = cargarComunicaciones;
-  const filtros = el("div", { clase: "vistas", role: "tablist", "aria-label": "Filtro de comunicaciones" },
-    ...[["PENDIENTE", "Sin responder"], ["", "Todas"], ["RESUELTA", "Resueltas"], ["ANULADA", "Anuladas"]].map(([valor, texto]) =>
-      el("button", { type: "button", role: "tab", clase: "vista", "aria-selected": comEstado.filtro === valor ? "true" : "false", texto,
-        onclick: () => { comEstado.filtro = valor; cargarComunicaciones(); } })));
+  const zona = el("div", {});
+  document.getElementById("com-nueva").onclick = () => nuevaComunicacionGeneral(zona);
+  const filtros = barraLista([["PENDIENTE", "Sin responder"], ["", "Todas"], ["RESUELTA", "Resueltas"], ["ANULADA", "Anuladas"]],
+    comEstado.filtro, (valor) => { comEstado.filtro = valor; cargarComunicaciones(); }, null, null, "Filtro de comunicaciones");
+  const lista = el("div", {});
+  vaciar(contenedor, zona, filtros, lista);
+  panelComunicaciones(lista, { estado: comEstado.filtro, efector: estado.efector, conContexto: true, sinNueva: true,
+    titulo: comEstado.filtro === "PENDIENTE" ? "Sin responder" : "Comunicaciones" });
+}
+
+/** «+ Nueva comunicación» general de un proveedor (sin expediente): primero se elige el proveedor. */
+async function nuevaComunicacionGeneral(zona) {
+  limpiarAvisos();
   const proveedores = (await api("GET", "/api/proveedores")) || [];
   const elegir = el("select", { id: "com-general-sap" }, el("option", { value: "", texto: "Elegí un proveedor…" }),
     ...proveedores.map((p) => el("option", { value: p.sap, texto: p.razon_social + " (SAP " + p.sap + ")" })));
-  const zona = el("div", {});
-  const general = el("div", { clase: "panel formulario filtros" },
-    campoFormulario("com-general-sap", "Comunicación general de un proveedor (sin expediente)", elegir),
-    el("div", { clase: "acciones" }, el("button", { type: "button", clase: "secundario", texto: "+ Nueva comunicación", onclick: async () => {
-      if (!elegir.value) { limpiarAvisos(); mostrarAviso("Elegí el proveedor.", "error"); return; }
-      const prov = proveedores.find((p) => p.sap === elegir.value);
-      vaciar(zona, await formularioComunicacion({ sap: elegir.value, razon: prov ? prov.razon_social : "" }, cargarComunicaciones));
-    } })));
-  const lista = el("div", {});
-  vaciar(contenedor, filtros, general, zona, lista);
-  panelComunicaciones(lista, { estado: comEstado.filtro, efector: estado.efector, conContexto: true, sinNueva: true,
-    titulo: comEstado.filtro === "PENDIENTE" ? "Sin responder" : "Comunicaciones" });
+  const formulario = el("div", {});
+  vaciar(zona, el("div", { clase: "panel filtros-lista" },
+    campoFormulario("com-general-sap", "Proveedor (comunicación general, sin expediente)", elegir),
+    el("button", { type: "button", clase: "secundario", texto: "Cancelar", onclick: () => vaciar(zona) })), formulario);
+  elegir.addEventListener("change", async () => {
+    if (!elegir.value) { vaciar(formulario); return; }
+    const prov = proveedores.find((p) => p.sap === elegir.value);
+    vaciar(formulario, await formularioComunicacion({ sap: elegir.value, razon: prov ? prov.razon_social : "" }, cargarComunicaciones));
+  });
+  elegir.focus();
 }
 
 // Pantalla Proveedores: lista con búsqueda y ficha (datos, contactos, OC, expedientes y comunicaciones).
@@ -6218,27 +6396,34 @@ function abrirProveedor(sap) {
 async function cargarProveedores() {
   const contenedor = document.getElementById("proveedores-contenido");
   estado.recargar = cargarProveedores;
+  modoFicha("pantalla-proveedores", Boolean(provEstado.abierto));
+  notarLugar();
   if (provEstado.abierto) { await pintarFichaProveedor(contenedor, provEstado.abierto); return; }
   cargando(contenedor);
   const lista = await api("GET", "/api/proveedores?buscar=" + encodeURIComponent(provEstado.buscar));
   if (!lista) { vaciar(contenedor); return; }
   const buscar = entrada(provEstado.buscar, { id: "prov-buscar", type: "search", placeholder: "Razón social, SAP o CUIT", autocomplete: "off" });
-  const filas = lista.map((p) => el("tr", { clase: "fila-clic", onclick: () => { provEstado.abierto = p.sap; cargarProveedores(); } },
-    el("td", { clase: "izq" }, el("span", { clase: "celda-proveedor" }, el("span", { clase: "iniciales", "aria-hidden": "true", texto: iniciales(p.razon_social) }),
-      el("button", { type: "button", clase: "enlace", texto: p.razon_social, onclick: (e) => { e.stopPropagation(); provEstado.abierto = p.sap; cargarProveedores(); } }))),
-    el("td", { clase: "mono", texto: p.sap }),
+  const abrirProv = (sap) => () => { provEstado.abierto = sap; cargarProveedores(); };
+  const vistas = [["todos", "Todos", () => true], ["en_curso", "Con expedientes en curso", (p) => p.expedientes_en_curso > 0],
+    ["consultas", "Con consultas pendientes", (p) => p.pendientes > 0]];
+  const vista = vistas.find(([clave]) => clave === provEstado.vista) || vistas[0];
+  const visibles = lista.filter(vista[2]);
+  const filas = visibles.map((p) => filaLista(abrirProv(p.sap),
+    celdaPrincipal(p.razon_social, "Abrir el proveedor " + p.razon_social, "SAP " + p.sap, abrirProv(p.sap)),
     el("td", { clase: "mono", texto: p.cuit || "—" }),
     el("td", { clase: "numero", texto: String(p.ocs) }),
-    el("td", { clase: "numero", texto: String(p.expedientes_en_curso) }),
-    el("td", {}, p.pendientes ? el("span", { clase: "pastilla pastilla-aviso", texto: p.pendientes + " sin responder" }) : el("span", { clase: "texto-suave", texto: "—" }))));
+    el("td", { clase: "numero", texto: p.expedientes_en_curso ? String(p.expedientes_en_curso) : "—" }),
+    el("td", {}, p.pendientes ? el("span", { clase: "pastilla pastilla-aviso", texto: p.pendientes + " sin responder" }) : el("span", { clase: "texto-suave", texto: "—" })),
+    el("td", { clase: "izq", texto: p.email || "—" })));
   vaciar(contenedor,
-    el("form", { clase: "formulario filtros panel", novalidate: true, onsubmit: (e) => { e.preventDefault(); provEstado.buscar = buscar.value.trim(); cargarProveedores(); } },
-      campoFormulario("prov-buscar", "Buscar", buscar), el("div", { clase: "acciones" }, el("button", { type: "submit", texto: "Buscar" }))),
-    el("p", { clase: "texto-suave", texto: lista.length + (lista.length === 1 ? " proveedor" : " proveedores") }),
-    el("div", { clase: "tabla-desplazable" }, el("table", {},
-      el("thead", {}, el("tr", {}, ...["Proveedor", "SAP", "CUIT", "OC", "Expedientes en curso", "Comunicaciones"].map((t) =>
-        el("th", { scope: "col", clase: t === "Proveedor" ? "izq" : null, texto: t })))),
-      el("tbody", {}, ...filas))));
+    el("form", { clase: "panel filtros-lista", novalidate: true, onsubmit: (e) => { e.preventDefault(); provEstado.buscar = buscar.value.trim(); cargarProveedores(); } },
+      el("div", { clase: "campo campo-buscar" }, el("label", { for: "prov-buscar", texto: "Buscar" }), buscar),
+      el("button", { type: "submit", texto: "Buscar" })),
+    barraLista(vistas.map(([clave, texto, f]) => [clave, texto, lista.filter(f).length]), vista[0],
+      (clave) => { provEstado.vista = clave; cargarProveedores(); }, cuentaDe(visibles.length, "proveedor", "proveedores"), null,
+      "Vistas de proveedores"),
+    visibles.length ? tablaLista([["Proveedor", "izq"], ["CUIT"], ["OC"], ["Expedientes en curso"], ["Comunicaciones"], ["Correo", "izq"]], filas)
+      : el("p", { clase: "texto-suave", texto: "No hay proveedores en esta vista." }));
 }
 
 async function pintarFichaProveedor(contenedor, sap) {
