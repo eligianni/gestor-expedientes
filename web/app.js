@@ -1330,7 +1330,7 @@ async function abrirDialogoEditarOC(numero) {
     el("div", { clase: "campo campo-casilla" },
       el("input", { type: "checkbox", id: "oc-periodo-dia-inicio", checked: Boolean(extras.periodo_dia_inicio) }),
       el("label", { for: "oc-periodo-dia-inicio",
-        texto: "Validar desde el día de inicio (por ejemplo del 21/10 al 20/11 = noviembre), no por mes calendario" })),
+        texto: "Validar desde el día de inicio, no por mes calendario (del 21/10 al 20/11 = noviembre; si la vigencia arranca el 29, del 29 al 28)" })),
     bloque("leyenda_cv"), bloque("doc_requerida_central"));
   const exclusion = el("div", { clase: "grilla-dialogo" }, bloque("excluida"), bloque("motivo_exclusion"));
   const estadoGuardado = el("div", { id: "editar-oc-estado", "aria-live": "polite" });
@@ -2430,8 +2430,9 @@ function mostrarSolapa(clave, sinPintar) {
 }
 
 // Validación centralizada: 4 pasos propios (no hay factura, SII ni autorización: eso lo hace Nivel Central).
-const PASOS_CENTRALIZADA = { 1: "1. OC y período", 2: "2. Remitos y certificado", 3: "3. CV firmado",
-  4: "4. Documentación respaldatoria", 5: "5. Nota a Central" };
+// Sin paso «OC y período»: el período se elige arriba de los remitos (los contenedores siguen siendo 2 a 5).
+const PASOS_CENTRALIZADA = { 2: "1. Remitos y certificado", 3: "2. CV firmado",
+  4: "3. Documentación respaldatoria", 5: "4. Nota a Central" };
 const ESTADOS_CENTRALIZADA_TEXTO = { BORRADOR: "En curso", CONTROLADO: "En curso", EN_FIRMA: "En curso", FIRMADO: "CV firmado",
   ENVIADO: "Validado", ANULADO: "Anulada" };
 
@@ -2439,12 +2440,13 @@ function esCentralizada() {
   return Boolean(expEstado.exp && expEstado.exp.tipo === "CENTRALIZADA");
 }
 
-// Pasos del asistente: [contenedor, título]. El expediente común sigue el orden real del trámite; los demás tipos,
+// Pasos del asistente: [contenedor, título]. El expediente común sigue el orden real del trámite (sin paso «OC y
+// período»: el período se elige arriba de los remitos, el contenedor 1 queda para el alta); los demás tipos,
 // el asistente clásico. Los contenedores 8 a 14 son los pasos nuevos del trámite (los 4 a 7 quedan para los clásicos).
 const PASOS_TRAMITE = [
-  [1, "1. OC y período"], [2, "2. Remitos"], [8, "3. Certificado de validación"], [9, "4. Ingreso en SAP"],
-  [3, "5. Factura y SII"], [10, "6. Caratulación"], [11, "7. Carga en GDE"], [12, "8. Factura en SAP"],
-  [14, "9. Cierre"],
+  [2, "1. Remitos"], [8, "2. Certificado de validación"], [9, "3. Ingreso en SAP"],
+  [3, "4. Factura y SII"], [10, "5. Caratulación"], [11, "6. Carga en GDE"], [12, "7. Factura en SAP"],
+  [14, "8. Cierre"],
 ];
 // Qué etapa del resumen (negocio.ETAPAS) corresponde a cada paso del trámite.
 const ETAPA_DE_PASO = { 2: "remitos", 8: "cv", 9: "ingreso_sap", 3: "factura", 10: "caratulacion", 11: "gde", 12: "factura_sap", 14: "cierre" };
@@ -2497,7 +2499,7 @@ function mostrarPaso(paso) {
   if (!expEstado.exp && paso !== 1) paso = 1;
   const pasos = pasosDelAsistente();
   if (esTramite() && PASO_CLASICO_EN_TRAMITE[paso]) paso = PASO_CLASICO_EN_TRAMITE[paso];
-  if (!pasos.some(([n]) => n === paso)) paso = 1;
+  if (!pasos.some(([n]) => n === paso)) paso = expEstado.exp ? pasos[0][0] : 1;
   expEstado.paso = paso;
   for (let n = 1; n <= 14; n++) document.getElementById("asistente-paso-" + n).hidden = n !== paso;
   if (expEstado.solapa && expEstado.solapa !== "tramite") mostrarSolapa("tramite", true);
@@ -2529,7 +2531,7 @@ function pintarPasoCvFirmado() {
   const central = expEstado.exp.datos.centralizada || {};
   const campo = entradaGde("central-cv", "N° de IF del certificado de validación firmado", central.numero_cv);
   vaciar(contenedor,
-    el("h3", { texto: "3. Certificado de validación firmado" }),
+    el("h3", { texto: tituloPaso(3, "CV firmado").replace("CV firmado", "Certificado de validación firmado") }),
     el("p", { clase: "texto-suave", texto: "Bajá el certificado, hacelo firmar en GDE y cargá acá su número de IF." }),
     el("div", { clase: "acciones" }, botonCertificado("secundario")),
     el("form", { clase: "formulario", novalidate: true, onsubmit: async (e) => {
@@ -2551,15 +2553,15 @@ function pintarPasoDocumentacionCentral() {
   const requeridos = (expEstado.ficha && expEstado.ficha.oc && expEstado.ficha.oc.doc_requerida_central) || [];
   const remitos = (exp.datos.remitos || []).length;
   const automaticos = [
-    ["Remitos", remitos ? remitos + (remitos === 1 ? " remito cargado" : " remitos cargados") : "Faltan los remitos (paso 2)", remitos > 0],
-    ["Certificado de validación firmado", central.numero_cv || "Falta el N° de IF (paso 3)", Boolean(central.numero_cv)],
+    ["Remitos", remitos ? remitos + (remitos === 1 ? " remito cargado" : " remitos cargados") : "Faltan los remitos (paso 1)", remitos > 0],
+    ["Certificado de validación firmado", central.numero_cv || "Falta el N° de IF (paso 2)", Boolean(central.numero_cv)],
   ];
   const casillas = requeridos.map((doc, i) => el("div", { clase: "campo campo-casilla" },
     el("input", { type: "checkbox", id: "doc-central-" + i, checked: Boolean(marcados[doc]), "data-doc": doc }),
     el("label", { for: "doc-central-" + i, texto: doc })));
   const reunidos = requeridos.filter((d) => marcados[d]).length;
   vaciar(contenedor,
-    el("h3", { texto: "4. Documentación respaldatoria" }),
+    el("h3", { texto: tituloPaso(4, "Documentación respaldatoria") }),
     el("p", { clase: "texto-suave", texto: "Lo que hay que reunir para validar este servicio ante Nivel Central. La lista se carga en la OC "
       + "(lápiz → «Documentación respaldatoria») y va en la Nota a Central." }),
     el("ul", { clase: "lista-requisitos" }, ...automaticos.map(([nombre, detalle, ok]) => el("li", {},
@@ -2586,7 +2588,7 @@ async function pintarPasoNotaCentral() {
   const central = expEstado.exp.datos.centralizada || {};
   cargando(contenedor);
   const nota = await api("GET", "/api/expedientes/" + expEstado.exp.id + "/nota-central");
-  const partes = [el("h3", { texto: "5. Nota a Central" })];
+  const partes = [el("h3", { texto: tituloPaso(5, "Nota a Central") })];
   if (nota) {
     partes.push(bloqueTexto("Referencia de la nota", nota.referencia, false), bloqueTexto("Nota a Central", nota.cuerpo, true));
   } else {
@@ -2762,6 +2764,7 @@ function pintarPaso2() {
     onclick: () => { nuevos.append(tarjetaRemitoNuevo()); actualizarFilasRemito(); nuevos.lastElementChild.querySelector("input").focus(); } });
   const partes = [
     el("h3", { texto: tituloPaso(2, "2. Remitos") }),
+    esCentralizada() || esTramite() ? panelPeriodo(exp) : null,
     el("form", { clase: "formulario", id: "remitos-form", novalidate: true, onsubmit: pegarRemitos },
       el("p", { clase: "texto-suave", texto: "Cargá cada remito con sus fechas y, ahí mismo, cuánto se entregó de cada renglón "
         + "de la OC (vacío = nada). Hasta " + MAX_REMITOS + " remitos por expediente." }),
@@ -2773,7 +2776,7 @@ function pintarPaso2() {
   if (!remitos.length) {
     partes.push(el("p", { clase: "texto-suave", texto: "Todavía no hay remitos cargados." }));
   } else {
-    partes.push(panelPeriodo(exp), el("h3", { texto: "Remitos cargados (" + remitos.length + ")" }), tablaRemitosCargados(remitos),
+    partes.push(esCentralizada() || esTramite() ? null : panelPeriodo(exp), el("h3", { texto: "Remitos cargados (" + remitos.length + ")" }), tablaRemitosCargados(remitos),
       el("div", { clase: "acciones" },
         el("button", { type: "button", clase: "secundario", texto: "Ver y editar remitos", onclick: () => abrirDialogoRemitos(0) }),
         esTramite() ? null : botonCertificado("secundario"),
@@ -3280,7 +3283,7 @@ async function pintarPaso3() {
       el("div", { clase: "tabla-desplazable" }, tablaDatos),
       campoFormulario("sii-fecha-ingreso", "Fecha de ingreso al SII (*)",
         entrada((expEstado.exp.datos.sii || {}).fecha_ingreso || "", { type: "date" }),
-        "Se escribe a mano (no sale del PDF). Es la fecha de contabilización al ingresar la factura en SAP (paso 8)."),
+        "Se escribe a mano (no sale del PDF). Es la fecha de contabilización al ingresar la factura en SAP (paso «Factura en SAP»)."),
       el("div", { clase: "acciones" },
         el("button", { type: "submit", texto: "Guardar factura y SII" }),
         el("button", { type: "button", clase: "secundario", texto: "Volver a controlar", onclick: () => revisarComprobantes() }),
@@ -4068,7 +4071,7 @@ async function pintarPasoCertificado() {
     el("div", { clase: "acciones" }, botonCertificado()),
     textos.referencia_cv ? bloqueTexto("Referencia GDE del certificado", textos.referencia_cv, false)
       : avisoFalta("Referencia: " + textos.referencia_cv_error),
-    el("p", { clase: "texto-suave", texto: "La firma del certificado se marca en «7. Carga en GDE», cuando se sube todo a GDE." }),
+    el("p", { clase: "texto-suave", texto: "La firma del certificado se marca en «Carga en GDE», cuando se sube todo a GDE." }),
     el("div", { clase: "acciones" }, botonSiguiente()));
 }
 
@@ -4091,7 +4094,7 @@ async function pintarPasoIngresoSap() {
         filaCopiar("N° de remito (nota de entrega)", r.numero),
         filaCopiar("Fecha de entrega (del remito)", r.fecha),
         ...r.renglones.map((x) => filaCopiar("Cantidad renglón " + x.pos, x.cantidad))]),
-      r.renglones.length ? null : avisoFalta("Este remito no tiene cantidades cargadas (paso 2)."));
+      r.renglones.length ? null : avisoFalta("Este remito no tiene cantidades cargadas (en «Remitos»)."));
     }
   } else {
     partes.push(el("p", { clase: "texto-suave", texto: "Hoja de entrada de servicios: período validado, no el de toda la OC." }),
@@ -4356,7 +4359,7 @@ async function pintarPasoCierre() {
       puedePase ? el("button", { type: "button", texto: "Guardar y dar el pase al buzón de Contable",
         onclick: () => tramitar("pase", { gde: valorConstancia() }, "Pase dado: el expediente quedó «Completo».") }) : null)));
   if (!puedePase && !tramite.pase && !["ENVIADO", "CONTABILIZADO", "CERRADO", "ANULADO"].includes(exp.estado)) {
-    partes.push(avisoFalta("El pase se da con la autorización de pago firmada (en «7. Carga en GDE») y todos los IF cargados."));
+    partes.push(avisoFalta("El pase se da con la autorización de pago firmada (en «Carga en GDE») y todos los IF cargados."));
   }
   partes.push(...partesEstado(exp, true));
   vaciar(contenedor, ...partes);

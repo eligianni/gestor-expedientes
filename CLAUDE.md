@@ -237,24 +237,26 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   «Consumo previo».
 - Centralizadas: no son expedientes de pago (la factura y el SII los hace Nivel Central). Cada «validación» es un
   expediente tipo CENTRALIZADA por OC + efector + período (se crea desde el tablero o la ficha; `crear_expediente` acepta
-  otro efector y el período fijo), con 4 pasos en el asistente (`PASOS_CENTRALIZADA`): remitos y CV → N° de IF del CV
-  firmado → Nota a Central (`GET .../nota-central`) + N° de nota y fecha de envío. `guardar_centralizada` mueve el estado:
+  otro efector y el período fijo), con pasos propios en el asistente (`PASOS_CENTRALIZADA`): remitos y CV → N° de IF del CV
+  firmado → documentación → Nota a Central (`GET .../nota-central`) + N° de nota y fecha de envío. `guardar_centralizada` mueve el estado:
   IF → FIRMADO («CV firmado»), nota + fecha → ENVIADO («Validado»). No aparecen en «Expedientes» (`listar_expedientes`
   sin `tipo`). Reparto por efector en `renglon.crudo["_por_efector"]` (`guardar_por_efector`, `PUT .../renglones/<pos>/
   efectores`): consumo (`consumo_oc(efector=)`), CV y lo consumido antes van por efector; la OC aparece en la lista de cada
   efector que la valida (`efectores_de_oc`). Tablero: `GET /api/centralizadas/tablero` (`negocio.tablero_centralizadas`).
   Se validan por mes calendario recortado a la vigencia (`negocio.limites_centralizada`), salvo que la OC tenga tildado
   «Validar desde el día de inicio» (`oc.extras_cv["periodo_dia_inicio"]`, `negocio.dia_inicio_centralizada`; TECME: del
-  21/10 al 20/11 = 2026-11, nombrado por el mes en que termina); al cambiarlo, `actualizar_oc` corrige las fechas de sus
-  validaciones (`_recalcular_periodos_centralizada`) y un período fuera de la vigencia no se puede crear; en el tablero un mes está
+  21/10 al 20/11 = 2026-11, nombrado por el mes en que termina; si la OC quedó con día 1 porque la vigencia arranca del 29 al
+  31, usa ese día: Praxair del 29 al 28, `util.periodo_de_fecha` admite 1 a 31 y recorta al fin de mes); al cambiarlo, `actualizar_oc` corrige las fechas de sus
+  validaciones (`_recalcular_periodos_centralizada`) y un período fuera de la vigencia no se puede crear. El asistente de
+  la centralizada no tiene paso «OC y período»: el período va arriba de los remitos (`PASOS_CENTRALIZADA` arranca en 2); en el tablero un mes está
   «pendiente» hasta `dias_gracia` (10) días después de terminar. El SEGUIMIENTO_CENTRALIZADAS en Excel se carga desde la
   pantalla («NOTAS ENVIADAS» y «ENTREGAS ÚNICAS», HUR = CASPH): `migracion.planificar_centralizadas` / `migrar_centralizadas`
   (`/api/importar/centralizadas/{vista-previa,confirmar}`), idempotente por OC + efector + mes; marca las OC como centralizadas.
   Una OC centralizada (`negocio.oc_es_centralizada`: marcada, o con algún renglón del centro 0010) nunca lleva expediente
   común: `crear_expediente` con tipo COMUN crea la validación CENTRALIZADA, y un común ya creado muestra el aviso
   «Pasar a validación centralizada» (`obtener_expediente.oc_centralizada`, `POST .../a-centralizada` →
-  `convertir_a_centralizada`, solo BORRADOR/CONTROLADO sin factura). El asistente tiene 5 pasos: OC y período →
-  remitos y CV → CV firmado → documentación respaldatoria (`pintarPasoDocumentacionCentral`: la lista sale de
+  `convertir_a_centralizada`, solo BORRADOR/CONTROLADO sin factura). El asistente tiene 4 pasos (sin «OC y período»):
+  remitos y CV (con el período arriba) → CV firmado → documentación respaldatoria (`pintarPasoDocumentacionCentral`: la lista sale de
   `oc.doc_requerida_central`, editable en la OC; lo reunido en `datos.centralizada.documentos`, solo si hay algo
   marcado) → Nota a Central.
   Todos los comunes de OC centralizadas se ven en Centralizadas (`GET /api/centralizadas/comunes` →
@@ -280,8 +282,8 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   la entrega muestran lo mismo en ese orden. En la entrega, Excel y NUMERACIÓN el N° de factura va tal cual la FC
   (`negocio.numero_factura_tal_cual` / `numero_factura_de`, punto de venta de 5 dígitos incluido), no la columna
   normalizada a 4. La tabla de IF de la entrega tiene «IF OC» (`if_oc`: `gde.oc_pdf` o el `gde_pdf_oc` de la OC).
-- Expediente COMÚN = trámite en el orden real (`PASOS_TRAMITE` en `app.js`, contenedores 1, 2, 8, 9, 3, 10–14): OC y
-  período → remitos → CV (en firma + N° GDE) → ingreso en SAP (MIGO por remito / ML81N con el período validado y centro
+- Expediente COMÚN = trámite en el orden real (`PASOS_TRAMITE` en `app.js`, contenedores 2, 8, 9, 3, 10–12, 14; sin
+  paso «OC y período»: el período se elige arriba de los remitos con `panelPeriodo`): remitos → CV (en firma + N° GDE) → ingreso en SAP (MIGO por remito / ML81N con el período validado y centro
   HBI/HUR, `textos.entrada_sap`) → factura y SII → caratulación (controles en orden + datos de `parametros.caratulacion`
   + EX; BORRADOR → CONTROLADO) → carga en GDE → factura en SAP (`textos.factura_sap`: fecha de contabilización = fecha de
   ingreso al SII, que se tipea en «Factura y SII» y se guarda en `datos.sii.fecha_ingreso` — no es dato del SII para los

@@ -1430,7 +1430,7 @@ def periodo_sugerido(oc, remitos):
     if not candidatos:
         return None
     mas_reciente = max(fecha_base(r) for r in candidatos)
-    dia = dia_inicio_de(oc)
+    dia = dia_inicio_centralizada(oc) if oc and oc.get("centralizada") else dia_inicio_de(oc)
     return util.periodo_de_fecha(util.fecha_desde_texto(mas_reciente), dia)
 
 
@@ -1453,7 +1453,7 @@ def limites_de_periodo(periodo, dia_inicio=1):
     if dia_inicio == 1:
         return util.periodo_de_fecha(util.fecha_desde_texto("%04d-%02d-01" % (anio, mes)), 1)
     # el período se nombra por el mes en que termina: su último día es dia_inicio - 1 de ese mes
-    return util.periodo_de_fecha(util.fecha_desde_texto("%04d-%02d-%02d" % (anio, mes, dia_inicio - 1)), dia_inicio)
+    return util.periodo_de_fecha(util.fecha_desde_texto("%04d-%02d-01" % (anio, mes)), dia_inicio)
 
 
 def dia_inicio_de(oc):
@@ -2050,7 +2050,7 @@ def contexto_textos(con, id_expediente):
         "periodo": exp.get("periodo"),
         "periodo_desde": exp.get("periodo_desde"),
         "periodo_hasta": exp.get("periodo_hasta"),
-        "dia_inicio": dia_inicio_de(oc) if oc else 1,
+        "dia_inicio": (dia_inicio_centralizada(oc) if exp.get("tipo") == "CENTRALIZADA" else dia_inicio_de(oc)) if oc else 1,
         "remitos": [r["numero"] for r in remitos if not r.get("es_equipo_comodato")],
         "remitos_detalle": [
             {"numero": r["numero"], "fecha": r.get("fecha"),
@@ -3620,7 +3620,8 @@ CLAVE_PERIODO_DIA_INICIO = "periodo_dia_inicio"  # en oc.extras_cv: la centraliz
 
 def dia_inicio_centralizada(oc):
     """Día en que arranca cada período de una centralizada: 1 (mes calendario, lo de siempre: Líderes, Aqualine…) salvo
-    que la OC tenga tildado «períodos desde el día de inicio» (TECME: del 21 al 20, nombrado por el mes en que termina)."""
+    que la OC tenga tildado «períodos desde el día de inicio» (TECME: del 21 al 20, nombrado por el mes en que termina;
+    Praxair, que arranca el 29: del 29 al 28)."""
     extras = oc.get("extras_cv") or {}
     if isinstance(extras, str):
         try:
@@ -3629,7 +3630,13 @@ def dia_inicio_centralizada(oc):
             extras = {}
     if not isinstance(extras, dict) or not extras.get(CLAVE_PERIODO_DIA_INICIO):
         return 1
-    return dia_inicio_de(oc)
+    dia = dia_inicio_de(oc)
+    if dia == 1 and oc.get("vig_desde"):
+        # La OC guarda días de 1 a 28 (del 29 al 31 queda 1); la centralizada usa el día real del inicio (Praxair: 29).
+        dia_vigencia = int(str(oc["vig_desde"])[8:10] or 1)
+        if dia_vigencia > 28:
+            dia = dia_vigencia
+    return dia
 
 
 def limites_centralizada(oc, periodo):
