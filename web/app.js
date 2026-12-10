@@ -2526,7 +2526,7 @@ function pintarEncabezadoAsistente() {
     dato("Estado", ESTADOS_TEXTO[exp.estado] || exp.estado),
     exp.entrega_id ? dato("Entrega", el("button", { type: "button", clase: "enlace", texto: "Ver la entrega",
       onclick: () => { entEstado.abierta = exp.entrega_id; mostrarPantalla("pantalla-entregas", true); } })) : null,
-    tramite.factura_sap_doc ? dato("Factura SAP", el("span", { clase: "mono", texto: tramite.factura_sap_doc }), " ",
+    tramite.factura_sap_doc ? dato("Factura SAP", el("span", { clase: "mono", texto: documentosSap(tramite) }), " ",
       pastillaFacturaSap(tramite)) : null));
   const historial = (datos.historial || []).slice(-4).reverse();
   vaciar(document.getElementById("asistente-actividad"), el("h3", { clase: "lateral-titulo", texto: "Actividad reciente" }),
@@ -4415,19 +4415,8 @@ async function pintarPasoFacturaSap() {
     // En el orden de la planilla de carga en SAP (igual que la hoja «Factura SAP» del Excel de la entrega).
     const exp = expEstado.exp;
     const factura = exp.datos.factura || {};
-    partes.push(tablaCopiar([
-      filaCopiar("Proveedor", exp.razon_social || ""),
-      filaCopiar("Fecha doc.", f.fecha_documento),
-      filaCopiar("N° de factura", (factura.numero || exp.factura || "").replace(/[\s-]/g, "").toUpperCase()),
-      filaCopiar("Fecha contab.", f.fecha_contabilizacion),
-      filaCopiar("Importe SAP", importeSap(factura.centavos)),
-      filaCopiar("Txt. datos básicos (" + f.largo_texto + " caracteres)", f.texto),
-      filaCopiar("OC", exp.oc || ""),
-      filaCopiar("Asignación", f.asignacion),
-      filaCopiar("Txt. cabecera (al ingresar)", f.txt_cabecera_ingreso),
-      filaCopiar("Txt. cabecera (después, en lugar de los ceros)", f.txt_cabecera),
-      filaCopiar("Tipo doc.", f.clase),
-      filaCopiar("EE", f.expediente)]));
+    partes.push(tablaDatosSap(exp.oc, exp.razon_social, exp.sap,
+      (factura.numero || exp.factura || "").replace(/[\s-]/g, "").toUpperCase(), factura.centavos, f));
   }
   partes.push(marcaHecho("factura_sap", tramite.factura_sap, "Marcar factura ingresada en SAP", "Factura ingresada en SAP"));
   vaciar(contenedor, ...partes);
@@ -5127,8 +5116,32 @@ function importeSap(centavos) {
   return (centavos < 0 ? "-" : "") + Math.floor(positivo / 100) + "." + String(positivo % 100).padStart(2, "0");
 }
 
+/** EX como va en las planillas: tres espacios entre los guiones del medio (EX-2025-113999771-   -INSSJP-GESP#INSSJP). */
+function exPlanilla(numero) {
+  return String(numero || "").startsWith("EX-") ? String(numero).replace(/-\s*-/, "-   -") : (numero || "");
+}
+
+/** Datos para cargar la factura en SAP, en el orden de la planilla (igual que la hoja «Factura SAP» del Excel). */
+function tablaDatosSap(oc, razonSocial, sap, factura, centavos, f) {
+  return tablaCopiar([
+    filaCopiar("OC", oc || ""), filaCopiar("BP", "2"), filaCopiar("Vía de pago", "5"),
+    filaCopiar("Proveedor", razonSocial || ""), filaCopiar("N° de proveedor", sap || ""),
+    filaCopiar("Fecha doc.", f.fecha_documento), filaCopiar("N° de factura", factura),
+    filaCopiar("Fecha contab.", f.fecha_contabilizacion), filaCopiar("Importe SAP", importeSap(centavos)),
+    filaCopiar("Txt. datos básicos (" + f.largo_texto + " caracteres)", f.texto),
+    filaCopiar("Asignación", f.asignacion),
+    filaCopiar("Txt. cabecera (al ingresar)", f.txt_cabecera_ingreso),
+    filaCopiar("Txt. cabecera (después, en lugar de los ceros)", f.txt_cabecera),
+    filaCopiar("Tipo doc.", f.clase), filaCopiar("División", "9900"), filaCopiar("EE", exPlanilla(f.expediente))]);
+}
+
+/** «compras / contable» de la factura en SAP. */
+function documentosSap(tramite) {
+  return [tramite.factura_sap_doc, tramite.factura_sap_doc_contable].filter(Boolean).join(" / ");
+}
+
 function tablaFacturaSap(entrega) {
-  const columnas = ["N°", "Proveedor", "Factura", "Importe $", "N° de documento SAP", "Estado", ""];
+  const columnas = ["N°", "Proveedor", "Factura", "Importe $", "Documentos SAP", "Estado", ""];
   const cuerpo = el("tbody", {});
   for (const x of entrega.expedientes) {
     const tramite = x.tramite || {};
@@ -5141,25 +5154,32 @@ function tablaFacturaSap(entrega) {
       el("td", { clase: "izq", texto: x.razon_social || "" }),
       el("td", { clase: "mono sin-corte", texto: x.factura || "—" }),
       el("td", { clase: "numero sin-corte", texto: x.importe_centavos == null ? "—" : formatoPesos(x.importe_centavos) }),
-      el("td", { clase: "mono", texto: tramite.factura_sap_doc || "—" }),
-      el("td", {}, pastillaFacturaSap(tramite),
+      el("td", { clase: "sin-corte" }, tramite.factura_sap_doc || tramite.factura_sap_doc_contable
+        ? el("div", { clase: "docs-sap" },
+          el("span", {}, el("span", { clase: "texto-suave", texto: "Compras " }), el("span", { clase: "mono", texto: tramite.factura_sap_doc || "—" })),
+          el("span", {}, el("span", { clase: "texto-suave", texto: "Contable " }), el("span", { clase: "mono", texto: tramite.factura_sap_doc_contable || "—" })))
+        : "—"),
+      el("td", {}, el("div", { clase: "estado-sap" }, pastillaFacturaSap(tramite),
         tramite.factura_sap_doc ? el("button", { type: "button", clase: "secundario boton-chico",
           texto: tramite.factura_sap_estado === "DEFINITIVA" ? "Volver a preliminar" : "Pasar a definitiva",
           onclick: () => tramitarDesdeEntrega(x, "factura_estado",
-            { estado: tramite.factura_sap_estado === "DEFINITIVA" ? "PRELIMINAR" : "DEFINITIVA" }, "Estado de la factura en SAP guardado.") }) : null),
+            { estado: tramite.factura_sap_estado === "DEFINITIVA" ? "PRELIMINAR" : "DEFINITIVA" }, "Estado de la factura en SAP guardado.") }) : null)),
       el("td", { clase: "sin-corte" },
         el("button", { type: "button", clase: "secundario", texto: abierto ? "Ocultar datos" : "Datos para SAP",
           "aria-expanded": abierto ? "true" : "false", onclick: alternar }),
-        botonLapiz("Cargar el N° de documento SAP del expediente " + x.id, () => { entEstado.editando = editando ? null : x.id; abrirEntrega(entEstado.abierta); }))));
+        botonLapiz("Cargar los N° de documento SAP del expediente " + x.id, () => { entEstado.editando = editando ? null : x.id; abrirEntrega(entEstado.abierta); }))));
     if (editando) {
       const campo = entrada(tramite.factura_sap_doc || "", { id: "fsap-" + x.id, clase: "mono entrada-media", inputmode: "numeric", autocomplete: "off" });
+      const contable = entrada(tramite.factura_sap_doc_contable || "", { id: "fsapc-" + x.id, clase: "mono entrada-media", inputmode: "numeric", autocomplete: "off" });
       cuerpo.append(el("tr", { clase: "fila-edicion" }, el("td", { colspan: String(columnas.length) },
         el("form", { clase: "formulario editor-fila", novalidate: true, onsubmit: (e) => {
           e.preventDefault();
-          tramitarDesdeEntrega(x, "factura_doc", { documento: campo.value.trim() }, "N° de documento guardado: factura preliminar.");
+          tramitarDesdeEntrega(x, "factura_doc", { documento: campo.value.trim(), documento_contable: contable.value.trim() },
+            "N° de documento guardados: factura preliminar.");
         } },
-        campoFormulario("fsap-" + x.id, "N° de documento de la factura en SAP (expediente " + x.id + ")", campo,
+        campoFormulario("fsap-" + x.id, "Doc. compras: N° de documento de la factura en SAP (expediente " + x.id + ")", campo,
           "Al guardarlo, la factura queda «Preliminar»; después se pasa a «Definitiva»."),
+        campoFormulario("fsapc-" + x.id, "Doc. contable", contable, "Se puede cargar después."),
         el("div", { clase: "acciones" }, el("button", { type: "submit", texto: "Guardar" }),
           el("button", { type: "button", clase: "secundario", texto: "Cancelar", onclick: () => { entEstado.editando = null; abrirEntrega(entEstado.abierta); } }))))));
     }
@@ -5168,14 +5188,7 @@ function tablaFacturaSap(entrega) {
       cuerpo.append(el("tr", { clase: "fila-edicion" }, el("td", { colspan: String(columnas.length) },
         f && f.falta_fecha_sii ? avisoFalta(f.falta_fecha_sii) : null, f
         // En el orden de la planilla de carga en SAP (igual que la hoja «Factura SAP» del Excel).
-        ? tablaCopiar([filaCopiar("Proveedor", x.razon_social || ""), filaCopiar("Fecha doc.", f.fecha_documento),
-          filaCopiar("N° de factura", x.factura || ""), filaCopiar("Fecha contab.", f.fecha_contabilizacion),
-          filaCopiar("Importe SAP", importeSap(x.importe_centavos)),
-          filaCopiar("Txt. datos básicos (" + f.largo_texto + " caracteres)", f.texto), filaCopiar("OC", x.oc || ""),
-          filaCopiar("Asignación", f.asignacion),
-          filaCopiar("Txt. cabecera (al ingresar)", f.txt_cabecera_ingreso),
-          filaCopiar("Txt. cabecera (después, en lugar de los ceros)", f.txt_cabecera),
-          filaCopiar("Tipo doc.", f.clase), filaCopiar("EE", f.expediente)])
+        ? tablaDatosSap(x.oc, x.razon_social, x.sap, x.factura || "", x.importe_centavos, f)
         : avisoFalta(x.factura_sap_error || "Faltan datos para la factura en SAP."))));
     }
   }

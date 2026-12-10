@@ -126,27 +126,53 @@ class PruebaExcelDeLaEntrega(ayudas.CasoConServidor):
         self.addCleanup(con.close)
         exp = datos_prueba.armar_expediente_efia(con)
         exp = negocio.tramitar(con, exp["id"], exp["version"], "caratular", {"expediente": EX})
-        exp = negocio.tramitar(con, exp["id"], exp["version"], "factura_doc", {"documento": "5105600123"})
+        exp = negocio.tramitar(con, exp["id"], exp["version"], "factura_doc",
+                               {"documento": "5105600123", "documento_contable": "1900012345"})
+        exp = negocio.tramitar(con, exp["id"], exp["version"], "gde_fila",
+                               {"gde": {"aclaraciones": [_if(8), "PV-2026-00000009-INSSJP-GESP#INSSJP"]}})
         entrega = negocio.crear_entrega(con, "HBI")
         negocio.asignar_a_entrega(con, entrega["id"], entrega["version"], [exp["id"]])
         resp = self.servidor.get("/api/exportes/entrega.xlsx?id=%d" % entrega["id"])
         self.assertEqual(resp.estado, 200)
         hojas = dict(xlsx.leer_hojas(resp.cuerpo))
         self.assertEqual(list(hojas), ["Entrega", "IF", "Factura SAP"])
+        # En las planillas el EX lleva tres espacios entre los guiones del medio.
+        ex_planilla = "EX-2026-11112222-   -INSSJP-GESP#INSSJP"
         cabecera, fila_entrega = hojas["Entrega"][1], hojas["Entrega"][2]
         entrega_datos = dict(zip(cabecera, fila_entrega))
-        self.assertEqual((entrega_datos["OC"], entrega_datos["PROVEEDOR (SAP)"], entrega_datos["EXPEDIENTE"], entrega_datos["PERIODO"]),
-                         (exp["oc"], exp["sap"], EX, "08-26"))
+        self.assertEqual((entrega_datos["OC"], entrega_datos["PROVEEDOR (SAP)"], entrega_datos["RAZON SOCIAL"],
+                          entrega_datos["EXPEDIENTE"], entrega_datos["PERIODO"]),
+                         (exp["oc"], exp["sap"], exp["razon_social"], ex_planilla, "08-26"))
         self.assertEqual(entrega_datos["FACTURA"], "0003B00031812")
+        # Los importes van como número y al final una fila TOTAL con la suma.
+        importe = exp["datos"]["factura"]["centavos"]
+        monto = "%d.%02d" % (importe // 100, importe % 100)
+        self.assertEqual(entrega_datos["IMPORTE"], monto)
+        self.assertEqual(hojas["Entrega"][3][0], "TOTAL")
+        self.assertEqual(hojas["Entrega"][3][cabecera.index("IMPORTE")], monto)
+        # Solapa IF: con proveedor y razón social, sin la carátula y con las aclaraciones al final.
+        cabecera_if, fila_if = hojas["IF"][1], hojas["IF"][2]
+        self.assertNotIn("GDE CARATULA", cabecera_if)
+        self.assertEqual(cabecera_if[-1], "ACLARACIONES")
+        datos_if = dict(zip(cabecera_if, fila_if))
+        self.assertEqual((datos_if["PROVEEDOR (SAP)"], datos_if["RAZON SOCIAL"], datos_if["EXPEDIENTE"]),
+                         (exp["sap"], exp["razon_social"], ex_planilla))
+        self.assertEqual(datos_if["ACLARACIONES"], _if(8) + " / PV-2026-00000009-INSSJP-GESP#INSSJP")
+        self.assertEqual((datos_if["IMPORTE"], hojas["IF"][3][0], hojas["IF"][3][cabecera_if.index("IMPORTE")]),
+                         (monto, "TOTAL", monto))
         encabezados, fila = hojas["Factura SAP"][1], hojas["Factura SAP"][2]
         # Las columnas en el orden de la planilla de carga en SAP («TXT CABECERA» ocupa dos columnas).
         encabezados = [e or "" for e in encabezados]
-        self.assertEqual(encabezados, ["PROVEEDOR", "FECHA DOC", "N° FACTURA", "FECHA CONTAB.", "IMPORTE SAP",
-                                       "TXT DATOS BÁSICOS", "OC", "ASIGNACIÓN/OC", "TXT CABECERA", "", "TIPO DOC", "EE"])
+        self.assertEqual(encabezados, ["OC", "BP", "VIA DE PAGO", "PROVEEDOR", "N° PROVEEDOR", "FECHA DOC", "N° FACTURA",
+                                       "FECHA CONTAB.", "IMPORTE SAP", "TXT DATOS BÁSICOS", "ASIGNACIÓN/OC", "TXT CABECERA",
+                                       "", "TIPO DOC", "DIVISION", "EE", "DOC COMPRAS", "DOC CONTABLE"])
         datos = dict(zip(encabezados, fila))
-        self.assertEqual(datos["PROVEEDOR"], exp["razon_social"])
-        self.assertEqual((datos["N° FACTURA"], datos["OC"], datos["ASIGNACIÓN/OC"], datos["TIPO DOC"], datos["EE"]),
-                         ("0003B00031812", exp["oc"], "OC " + exp["oc"], "KE", EX))
-        self.assertRegex(datos["IMPORTE SAP"], r"^\d+\.\d{2}$")
-        self.assertEqual(fila[8:10], ["0000-0000-0000000-0", "08/26 HBI OC " + exp["oc"]])
+        self.assertEqual((datos["OC"], datos["BP"], datos["VIA DE PAGO"], datos["PROVEEDOR"], datos["N° PROVEEDOR"]),
+                         (exp["oc"], "2", "5", exp["razon_social"], exp["sap"]))
+        self.assertEqual((datos["N° FACTURA"], datos["ASIGNACIÓN/OC"], datos["TIPO DOC"], datos["DIVISION"], datos["EE"]),
+                         ("0003B00031812", "OC " + exp["oc"], "KE", "9900", ex_planilla))
+        self.assertEqual((datos["DOC COMPRAS"], datos["DOC CONTABLE"]), ("5105600123", "1900012345"))
+        self.assertEqual(datos["IMPORTE SAP"], monto)
+        self.assertEqual(hojas["Factura SAP"][3][encabezados.index("IMPORTE SAP")], monto)
+        self.assertEqual(fila[11:13], ["0000-0000-0000000-0", "08/26 HBI OC " + exp["oc"]])
         self.assertTrue(datos["TXT DATOS BÁSICOS"].startswith("HBI - OC " + exp["oc"]))

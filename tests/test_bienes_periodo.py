@@ -38,6 +38,15 @@ class PruebaPeriodoPorRemito(ayudas.CasoConServidor):
         self.assertEqual((cv["vigencia"], cv["periodo_texto"], cv["entrega"]), ("-", "SEPTIEMBRE 2026", "Total"))
         self.assertEqual((cv["renglones"][0]["cantidad_entregada"], cv["renglones"][0]["fecha_entrega"]), ("1400", "10/09/2026"))
 
+    def test_renglon_sin_entrega_lleva_guiones(self):
+        renglones = [{"pos": 1, "descripcion": "EQUIPO DE CIRUGIA GENERAL", "cantidad": "1400", "unidad": "UN", "precio_centavos": 100},
+                     {"pos": 2, "descripcion": "SONDA", "cantidad": "50", "unidad": "UN", "precio_centavos": 100}]
+        negocio.crear_oc_manual(self.con, _oc("4500595496", "BIEN", renglones=renglones))
+        exp = self._con_remito("4500595496", "2026-09-10", cantidad="400")
+        filas = negocio.datos_cv(self.con, exp["id"])["datos"]["renglones"]
+        self.assertEqual([(f["renglon"], f["cantidad_entregada"], f["fecha_entrega"]) for f in filas],
+                         [("1", "400", "10/09/2026"), ("2", "-", "-")])
+
     def test_bien_entrega_parcial(self):
         negocio.crear_oc_manual(self.con, _oc("4500595495", "BIEN"))
         exp = self._con_remito("4500595495", "2026-09-10", cantidad="400")

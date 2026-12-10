@@ -1707,6 +1707,9 @@ def _cantidad(valor):
         return Decimal(0)
 
 
+SIN_ENTREGA_CV = "-"  # en el CV, cantidad y fecha de un renglón sin entregas
+
+
 def _cantidad_texto(numero):
     """Decimal → texto sin ceros de más ni exponente: Decimal("8.000") → "8"."""
     if numero == 0:
@@ -2267,17 +2270,17 @@ def datos_cv(con, id_expediente):
                     "renglon": "%d-%s" % (pos, sub.get("pos")),
                     "descripcion": sub.get("descripcion") or renglon.get("descripcion") or "",
                     "cantidad_oc": _cantidad_texto(capacidad),
-                    "cantidad_entregada": _cantidad_texto(toma),
-                    "fecha_entrega": fecha if toma else "",
+                    "cantidad_entregada": _cantidad_texto(toma) if toma else SIN_ENTREGA_CV,
+                    "fecha_entrega": fecha if toma else SIN_ENTREGA_CV,
                 })
             continue
-        # Van todos los renglones de la OC, también los que no tuvieron entregas (cantidad 0); sin la unidad.
+        # Van todos los renglones de la OC, también los que no tuvieron entregas (con «-»); sin la unidad.
         filas.append({
             "renglon": str(pos),
             "descripcion": renglon.get("descripcion") or "",
             "cantidad_oc": _cantidad_texto(cantidad_oc),
-            "cantidad_entregada": _cantidad_texto(entregada),
-            "fecha_entrega": fecha,
+            "cantidad_entregada": _cantidad_texto(entregada) if entregada else SIN_ENTREGA_CV,
+            "fecha_entrega": fecha if entregada else SIN_ENTREGA_CV,
         })
     hasta = util.fecha_desde_texto(ctx["periodo_hasta"]) if ctx.get("periodo_hasta") else None
     hoy = util.fecha_desde_texto(db.ahora_utc()[:10])
@@ -2598,11 +2601,14 @@ def tramitar(con, id_expediente, version, accion, valores=None):
         if not numero or not numero.startswith("EX-"):
             raise ErrorValidacion("Cargá el N° de expediente (EX-…).")
     parcial = _gde_parcial(valores.get("gde")) if accion in ("gde", "gde_fila") else None
-    documento = None
+    documento = contable = None
     if accion == "factura_doc":
         documento = str(valores.get("documento") or "").strip()
         if not re.fullmatch(r"[0-9A-Za-z-]{1,20}", documento):
-            raise ErrorValidacion("Cargá el N° de documento de la factura en SAP (solo números).")
+            raise ErrorValidacion("Cargá el N° de documento de compras de la factura en SAP (solo números).")
+        contable = str(valores.get("documento_contable") or "").strip()
+        if contable and not re.fullmatch(r"[0-9A-Za-z-]{1,20}", contable):
+            raise ErrorValidacion("El N° de documento contable de la factura en SAP va solo con números.")
     if accion == "factura_estado" and valores.get("estado") not in ESTADOS_FACTURA_SAP:
         raise ErrorValidacion("El estado de la factura en SAP es PRELIMINAR o DEFINITIVA.")
     with db.transaccion(con):
@@ -2654,6 +2660,8 @@ def tramitar(con, id_expediente, version, accion, valores=None):
             if tramite.get("factura_sap_doc") != documento:
                 tramite["factura_sap_estado"] = "PRELIMINAR"
             tramite["factura_sap_doc"] = documento
+            if "documento_contable" in valores:
+                tramite["factura_sap_doc_contable"] = contable
             tramite["factura_sap"] = tramite.get("factura_sap") or hoy
         elif accion == "factura_estado":
             if not tramite.get("factura_sap_doc"):

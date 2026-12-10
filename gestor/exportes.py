@@ -2,6 +2,7 @@
 import csv
 import html
 import io
+import re
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -67,6 +68,46 @@ def _fila_numeracion(con, id_expediente):
         gde.get("autorizacion") or "",
         gde.get("contabilizacion") or "",
     ]
+
+
+# Solapa «IF» del Excel de la entrega: la NUMERACIÓN con la razón social, sin la carátula y con las aclaraciones al final.
+ENCABEZADOS_IF = (
+    "REMITO", "SII", "PERIODO", "PROVEEDOR (SAP)", "RAZON SOCIAL", "OC", "FACTURA", "IMPORTE", "TEXTO SAP", "TXT CABECERA",
+    "EXPEDIENTE", "GDE FACTURA", "GDE SII", "GDE OC", "GDE REMITOS", "GDE CV", "GDE VALE/HOJA", "GDE AUTORIZACION",
+    "GDE CONTABILIZACION", "ACLARACIONES",
+)
+
+
+def ex_planilla(numero):
+    """EX como va en las planillas: tres espacios entre los guiones del medio (EX-2025-113999771-   -INSSJP-GESP#INSSJP)."""
+    return re.sub(r"-\s*-", "-   -", numero or "", count=1) if (numero or "").startswith("EX-") else (numero or "")
+
+
+def _centavos_de_factura(exp):
+    """Importe de la factura en centavos (o "" si no hay): en el Excel va como número, para poder sumarlo."""
+    centavos = (exp["datos"].get("factura") or {}).get("centavos")
+    return centavos if isinstance(centavos, int) and not isinstance(centavos, bool) else ""
+
+
+def _fila_if(con, id_expediente):
+    exp = negocio.obtener_expediente(con, id_expediente)
+    fila = _fila_numeracion(con, id_expediente)
+    numeracion = dict(zip(ENCABEZADOS_NUMERACION, fila))
+    numeracion["PROVEEDOR (SAP)"] = numeracion["SAP"]
+    numeracion["RAZON SOCIAL"] = exp.get("razon_social") or ""
+    numeracion["EXPEDIENTE"] = ex_planilla(numeracion["EXPEDIENTE"])
+    numeracion["IMPORTE"] = _centavos_de_factura(exp)
+    aclaraciones = (exp["datos"].get("gde") or {}).get("aclaraciones") or []
+    if isinstance(aclaraciones, str):
+        aclaraciones = [aclaraciones]
+    numeracion["ACLARACIONES"] = SEPARADOR_LISTA.join(a for a in aclaraciones if isinstance(a, str) and a)
+    return [numeracion[clave] for clave in ENCABEZADOS_IF]
+
+
+def filas_if(con, entrega_id):
+    """Una fila de la solapa «IF» por expediente de la entrega."""
+    entrega = negocio.obtener_entrega(con, entrega_id)
+    return [_fila_if(con, e["id"]) for e in entrega["expedientes"]]
 
 
 def filas_numeracion(con, entrega_id):
@@ -224,7 +265,7 @@ def exporte_entrega(con, parametros):
     entrega = negocio.obtener_entrega(con, entrega_id)
     titulo = "Entrega %s %d — %s%s" % (entrega["efector"], entrega["numero"], entrega["nombre"],
                                       " — enviada el %s" % entrega["fecha_envio"] if entrega["fecha_envio"] else "")
-    return titulo, list(ENCABEZADOS_NUMERACION), filas_numeracion(con, entrega["id"]), ()
+    return titulo, list(ENCABEZADOS_IF), filas_if(con, entrega["id"]), ("IMPORTE",)
 
 
 def exporte_calendario(con, parametros):
@@ -265,20 +306,16 @@ def exporte_centralizadas(con, parametros):
 
 
 # Hoja «Factura SAP» del Excel de la entrega: las columnas en el orden de la planilla de carga en SAP.
-# «TXT CABECERA» ocupa dos columnas: lo que va al ingresar (ceros) y lo que va después.
+# «TXT CABECERA» ocupa dos columnas: lo que va al ingresar (ceros) y lo que va después. BP, vía de pago y división son
+# siempre iguales; DOC COMPRAS y DOC CONTABLE son los números de documento de la factura ya ingresada en SAP.
 ENCABEZADOS_FACTURA_SAP = (
-    "PROVEEDOR", "FECHA DOC", "N° FACTURA", "FECHA CONTAB.", "IMPORTE SAP", "TXT DATOS BÁSICOS", "OC", "ASIGNACIÓN/OC",
-    "TXT CABECERA", "", "TIPO DOC", "EE",
+    "OC", "BP", "VIA DE PAGO", "PROVEEDOR", "N° PROVEEDOR", "FECHA DOC", "N° FACTURA", "FECHA CONTAB.", "IMPORTE SAP",
+    "TXT DATOS BÁSICOS", "ASIGNACIÓN/OC", "TXT CABECERA", "", "TIPO DOC", "DIVISION", "EE", "DOC COMPRAS", "DOC CONTABLE",
 )
 TIPO_DOC_SAP = "KE"
-
-
-def _importe_sap(centavos):
-    """Importe como se tipea en SAP: sin separador de miles y con punto decimal (9905840.00)."""
-    if not isinstance(centavos, int) or isinstance(centavos, bool):
-        return ""
-    signo = "-" if centavos < 0 else ""
-    return "%s%d.%02d" % (signo, abs(centavos) // 100, abs(centavos) % 100)
+BP_SAP = "2"
+VIA_DE_PAGO_SAP = "5"
+DIVISION_SAP = "9900"
 
 
 def filas_factura_sap(con, entrega_id):
@@ -286,18 +323,21 @@ def filas_factura_sap(con, entrega_id):
     filas = []
     for x in negocio.tramitacion_entrega(con, entrega_id)["expedientes"]:
         f = x.get("factura_sap") or {}
+        tramite = x.get("tramite") or {}
         oc = x.get("oc") or ""
         filas.append([
-            x.get("razon_social") or "", f.get("fecha_documento", ""), x.get("factura") or "",
-            f.get("fecha_contabilizacion", ""), _importe_sap(x.get("importe_centavos")), f.get("texto", ""), oc,
-            f.get("asignacion") or ("OC %s" % oc if oc else ""), f.get("txt_cabecera_ingreso") or textos.TXT_CABECERA_INGRESO, f.get("txt_cabecera", ""),
-            TIPO_DOC_SAP, f.get("expediente", ""),
+            oc, BP_SAP, VIA_DE_PAGO_SAP, x.get("razon_social") or "", x.get("sap") or "", f.get("fecha_documento", ""),
+            x.get("factura") or "", f.get("fecha_contabilizacion", ""), x.get("importe_centavos") or "",
+            f.get("texto", ""), f.get("asignacion") or ("OC %s" % oc if oc else ""),
+            f.get("txt_cabecera_ingreso") or textos.TXT_CABECERA_INGRESO, f.get("txt_cabecera", ""),
+            TIPO_DOC_SAP, DIVISION_SAP, ex_planilla(f.get("expediente", "")),
+            tramite.get("factura_sap_doc") or "", tramite.get("factura_sap_doc_contable") or "",
         ])
     return filas
 
 
-ENCABEZADOS_ENTREGA = ("OC", "PROVEEDOR (SAP)", "RAZON SOCIAL", "REMITO", "PERIODO", "FACTURA", "CODIGO DE TRAMITE (SII)",
-                       "EXPEDIENTE", "FECHA DE ENVIO")
+ENCABEZADOS_ENTREGA = ("OC", "PROVEEDOR (SAP)", "RAZON SOCIAL", "REMITO", "PERIODO", "FACTURA", "IMPORTE",
+                       "CODIGO DE TRAMITE (SII)", "EXPEDIENTE", "FECHA DE ENVIO")
 
 
 def filas_entrega(con, entrega):
@@ -309,8 +349,9 @@ def filas_entrega(con, entrega):
         datos = exp["datos"]
         remitos = [r["numero"] for r in datos.get("remitos") or [] if isinstance(r, dict) and not r.get("es_equipo_comodato")]
         filas.append([exp.get("oc") or "", exp.get("sap") or "", exp.get("razon_social") or "", SEPARADOR_LISTA.join(remitos),
-                      _periodo_mm_aa(exp.get("periodo")), negocio.numero_factura_de(exp), (datos.get("sii") or {}).get("cod_tramite") or "",
-                      (datos.get("gde") or {}).get("expediente") or "", envio])
+                      _periodo_mm_aa(exp.get("periodo")), negocio.numero_factura_de(exp), _centavos_de_factura(exp),
+                      (datos.get("sii") or {}).get("cod_tramite") or "",
+                      ex_planilla((datos.get("gde") or {}).get("expediente") or ""), envio])
     return filas
 
 
@@ -320,9 +361,10 @@ def hojas_extra_entrega(con, parametros):
     nombre = "Entrega %s %d" % (entrega["efector"], entrega["numero"])
     titulo = nombre if entrega["nombre"] in ("", "Entrega %d" % entrega["numero"]) else nombre + " — " + entrega["nombre"]
     antes = [("Entrega", xlsx_escritor.titulo_con_fecha(titulo), list(ENCABEZADOS_ENTREGA),
-              filas_entrega(con, entrega), ())]
+              filas_entrega(con, entrega), ("IMPORTE",), {"totales": ("IMPORTE",)})]
     despues = [("Factura SAP", xlsx_escritor.titulo_con_fecha("Factura SAP — " + nombre), list(ENCABEZADOS_FACTURA_SAP),
-                filas_factura_sap(con, entrega["id"]), ())]
+                filas_factura_sap(con, entrega["id"]), ("IMPORTE SAP",),
+                {"totales": ("IMPORTE SAP",), "sin_miles": ("IMPORTE SAP",)})]
     return antes, despues
 
 
@@ -427,6 +469,7 @@ def generar(con, nombre, formato, parametros):
         hoja = "IF" if nombre in HOJAS_EXTRA_XLSX else nombre.replace("-", " ").capitalize()
         hojas = [(hoja, titulo, encabezados, filas, moneda)]
         if nombre in HOJAS_EXTRA_XLSX:
+            hojas = [(hoja, titulo, encabezados, filas, moneda, {"totales": moneda})]
             antes, despues = HOJAS_EXTRA_XLSX[nombre](con, parametros or {})
             hojas = antes + hojas + despues
         return xlsx_escritor.contenido_xlsx_hojas(hojas), xlsx_escritor.TIPO_XLSX, archivo, False

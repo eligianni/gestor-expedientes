@@ -226,7 +226,7 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   lo muestra con 4 y se comparan por valor (`util.misma_factura`).
 - Certificado de validación: en bienes, vigencia «-» y «Entrega» Total (este remito entrega toda la OC) o Parcial;
   «Fecha de Entrega» = fin del período en servicios (octubre → 31/10; 9/10 al 8/11 → 8/11);
-  en bienes, la fecha de firma del remito si la tiene, si no la del remito. Lleva todos los renglones (0 si no hubo entrega), cantidad de la OC sin unidad, objeto con
+  en bienes, la fecha de firma del remito si la tiene, si no la del remito. Lleva todos los renglones (cantidad y fecha «-» si no hubo entrega, `negocio.SIN_ENTREGA_CV`), cantidad de la OC sin unidad, objeto con
   mayúscula inicial y la celda de la fecha ensanchada (`docx_gen._ensanchar_fecha`, sin tocar la plantilla). No necesita factura ni SII (`textos.referencia_cv`, solo razón y período). Botón en el paso 2
   y en el 5 (`botonCertificado`): primero `GET .../cv/verificar` (422 con lo que falta) y después baja `cv.docx`.
 - Subrenglones (1-10, 1-20…): sin columna propia, en `renglon.crudo["_subrenglones"]` (`negocio.subrenglones_de`); se
@@ -267,19 +267,26 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   `GET /api/entregas/<id>/tramitacion` → `negocio.tramitacion_entrega`) con dos solapas: «Expedientes» (IF por fila con
   el lápiz → `editorIf`, acción `gde_fila` de `negocio.tramitar`, que con la autorización pasa a FIRMADO; casilla de pase
   → `pase`/`sin_pase`, habilitada solo sin `faltan_if`) y «Factura (SAP)» (datos de `textos.factura_sap` para copiar,
-  N° de documento → `factura_doc` = PRELIMINAR, botón → `factura_estado` DEFINITIVA, en `datos.tramite`). Se agrega todo
+  N° de documento de compras → `factura_doc` = PRELIMINAR, con el contable opcional en `documento_contable` →
+  `factura_sap_doc_contable`; botón → `factura_estado` DEFINITIVA, en `datos.tramite`). Se agrega todo
   expediente `listo_para_entrega`: firmado, o común/correctivo con remito, factura y EX (`firmados_sin_entrega` guarda el
   nombre viejo). Una entrega abierta y vacía se anula (`POST .../anular`, motivo en `observaciones` con «ANULADA: »;
   no se borra). El pase (también desde el asistente) pide todos los IF (`negocio.IF_DEL_PASE`).
   La tabla de IF muestra los números completos en dos renglones (`ifCorto`) y, en CV y autorización sin número, «A la
   firma» si ya se mandaron a firmar (`celdaFirma`). El Excel de la entrega (`/api/exportes/entrega.xlsx`, el botón de
   arriba de la entrega; reemplazó al CSV de NUMERACIÓN) lleva tres solapas: «Entrega» (OC, proveedor, razón social,
-  remitos, período, factura, código de trámite del SII, EX y fecha de envío; `filas_entrega`), «IF» (NUMERACIÓN) y
+  remitos, período, factura, código de trámite del SII, EX y fecha de envío; `filas_entrega`), «IF» (NUMERACIÓN con razón
+  social, sin carátula y con ACLARACIONES al final; `ENCABEZADOS_IF`, el CSV de NUMERACIÓN sigue igual) y
   «Factura SAP» (`exportes.HOJAS_EXTRA_XLSX` devuelve las hojas de antes y de después, `filas_factura_sap`); el escritor arma
-  varias solapas con `xlsx_escritor.contenido_xlsx_hojas`. La hoja «Factura SAP» sigue la planilla de carga en SAP, en este
-  orden: PROVEEDOR (razón social), FECHA DOC, N° FACTURA, FECHA CONTAB., IMPORTE SAP (`9905840.00`), TXT DATOS BÁSICOS, OC,
-  ASIGNACIÓN/OC, TXT CABECERA en dos columnas (ceros | después), TIPO DOC (siempre KE) y EE; el paso 8 y «Datos para SAP» de
-  la entrega muestran lo mismo en ese orden. En la entrega, Excel y NUMERACIÓN el N° de factura va tal cual la FC
+  varias solapas con `xlsx_escritor.contenido_xlsx_hojas`. Todo Excel sale como tabla (encabezado azul con filtro y
+  fijo al bajar, bordes, anchos según el contenido, apaisado al imprimir; los índices de estilo 0, 1 y 2 no cambian); las
+  tres solapas de la entrega llevan los importes como número y una fila TOTAL con la suma (sexto elemento de la hoja:
+  `{"totales": [...], "sin_miles": [...]}`; IMPORTE SAP con formato 0.00). La hoja «Factura SAP» sigue la planilla de carga en SAP, en este
+  orden: OC, BP (2), VIA DE PAGO (5), PROVEEDOR (razón social), N° PROVEEDOR, FECHA DOC, N° FACTURA, FECHA CONTAB.,
+  IMPORTE SAP (`9905840.00`), TXT DATOS BÁSICOS, ASIGNACIÓN/OC, TXT CABECERA en dos columnas (ceros | después), TIPO DOC
+  (siempre KE), DIVISION (9900), EE, DOC COMPRAS y DOC CONTABLE; el paso 8 y «Datos para SAP» de la entrega muestran lo
+  mismo en ese orden (`tablaDatosSap`). En las planillas el EX va con tres espacios entre los guiones del medio
+  (`exportes.ex_planilla`, `exPlanilla`: «EX-2025-113999771-   -INSSJP-GESP#INSSJP»). En la entrega, Excel y NUMERACIÓN el N° de factura va tal cual la FC
   (`negocio.numero_factura_tal_cual` / `numero_factura_de`, punto de venta de 5 dígitos incluido), no la columna
   normalizada a 4. La tabla de IF de la entrega tiene «IF OC» (`if_oc`: `gde.oc_pdf` o el `gde_pdf_oc` de la OC).
 - Expediente COMÚN = trámite en el orden real (`PASOS_TRAMITE` en `app.js`, contenedores 2, 8, 9, 3, 10–12, 14; sin
