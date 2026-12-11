@@ -357,13 +357,13 @@ input[aria-invalid="true"] { border-color: var(--error); }
 .cal-fuera:hover { filter: none; }
 .cal-validado { background: var(--exito-fondo); color: var(--exito); }
 .cal-en_curso { background: var(--info-fondo); color: var(--info); }
-.cal-pendiente_motivo { background: var(--violeta-fondo); color: var(--violeta); }
+.cal-firmado { background: var(--violeta-fondo); color: var(--violeta); }
+.cal-pendiente_motivo { background: var(--aviso-fondo); color: var(--aviso); box-shadow: inset 0 0 0 1px var(--aviso); }
 .cal-pendiente_en_plazo { background: var(--pendiente-plazo); color: var(--texto); }
 .cal-atrasado { background: var(--error-fondo); color: var(--error); }
 .cal-sin_iniciar { background: var(--superficie); color: var(--texto-suave); }
 .cal-vence_pronto > th.cal-oc { box-shadow: inset 4px 0 0 var(--naranja); }
 .cal-marca-vence_pronto { box-shadow: inset 0 0 0 2px var(--naranja); color: var(--naranja); background: var(--superficie); }
-.cal-marca-entrega_enviada, .cal-marca-centralizada_enviada { background: var(--superficie); color: var(--texto); box-shadow: inset 0 0 0 1px var(--borde-fuerte); }
 .leyenda { margin-bottom: 20px; }
 .titulo-chico { font-size: 15px; font-weight: 650; margin: 0 0 12px; }
 .lista-leyenda { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0; padding: 0; list-style: none; font-size: 14px; }
@@ -371,7 +371,6 @@ input[aria-invalid="true"] { border-color: var(--error); }
 .cal-muestra { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px;
   border: 1px solid var(--borde); border-radius: 6px; font-weight: 700; }
 .cal-marca-vence_pronto { border: 2px solid var(--naranja); color: var(--naranja); background: var(--superficie); }
-.cal-marca-entrega_enviada, .cal-marca-centralizada_enviada { background: var(--superficie); color: var(--texto); }
 
 /* Alertas de Inicio: ícono y palabra por urgencia, además del color. */
 .lista-alertas { display: flex; flex-direction: column; gap: 8px; margin: 0 0 16px; padding: 0; list-style: none; }

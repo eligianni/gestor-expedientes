@@ -2866,20 +2866,32 @@ def revisar_comprobantes(con, id_expediente, factura=None, sii=None, cuit_emisor
 
 # --- Calendario (paso 22) ---------------------------------------------------
 
+# Letra de cada estado de la celda (siempre con letra, no solo color). «Validado» es lo ya enviado: el expediente salió en
+# una entrega enviada o, en una centralizada, se mandó la nota. Firmado pero sin enviar es «F».
 ESTADOS_CALENDARIO = {
-    "fuera": "-", "validado": "V", "en_curso": "C", "pendiente_motivo": "M",
-    "pendiente_en_plazo": "P", "atrasado": "A", "sin_iniciar": "·",
+    "fuera": "-", "validado": "V", "firmado": "F", "en_curso": "C", "pendiente_motivo": "P",
+    "pendiente_en_plazo": "E", "atrasado": "R", "sin_iniciar": "·",
 }
 _ESTADO_POR_EXPEDIENTE = {
-    "FIRMADO": "validado", "COMPLETO": "validado", "ENVIADO": "validado", "CONTABILIZADO": "validado", "CERRADO": "validado",
+    "FIRMADO": "firmado", "COMPLETO": "firmado",
+    # estados de cierre (migrados o de los circuitos viejos): ya salieron
+    "ENVIADO": "validado", "CONTABILIZADO": "validado", "CERRADO": "validado", "FINALIZADO": "validado",
     "BORRADOR": "en_curso", "CONTROLADO": "en_curso", "EN_FIRMA": "en_curso",
     "PENDIENTE": "pendiente_motivo",
     # correctivo y pago eventual
     "RECIBIDO_MANTENIMIENTO": "en_curso", "INFORME_ECONOMICO": "en_curso", "DEVUELTO": "en_curso",
     "PARA_FACTURAR": "en_curso", "ARMADO": "en_curso", "EN_DTO_ECONOMICO_CONTABLE": "en_curso",
-    "FINALIZADO": "validado",
 }
-_PRIORIDAD_CALENDARIO = ("validado", "en_curso", "pendiente_motivo")
+_PRIORIDAD_CALENDARIO = ("validado", "firmado", "en_curso", "pendiente_motivo")
+
+
+def _estado_de_expediente_en_calendario(exp):
+    """validado si salió en una entrega enviada o es una centralizada con la nota enviada; si no, según su estado."""
+    if exp.get("estado_entrega") == "ENVIADA":
+        return "validado"
+    if exp.get("tipo") == "CENTRALIZADA" and centralizada_enviada(exp):
+        return "validado"
+    return _ESTADO_POR_EXPEDIENTE.get(exp["estado"], "en_curso")
 
 
 def _fecha_hoy(hoy):
@@ -2910,14 +2922,14 @@ def _celda_calendario(periodo, vig_desde, vig_fin, expedientes, hoy, dias_gracia
              "expediente_id": None, "entrega_enviada": False, "centralizada_enviada": False}
     por_estado = {}
     for exp in expedientes:
-        por_estado.setdefault(_ESTADO_POR_EXPEDIENTE.get(exp["estado"]), exp)
+        por_estado.setdefault(_estado_de_expediente_en_calendario(exp), exp)
     celda["entrega_enviada"] = any(e["estado_entrega"] == "ENVIADA" for e in expedientes)
     celda["centralizada_enviada"] = any(e["tipo"] == "CENTRALIZADA" and centralizada_enviada(e) for e in expedientes)
     elegido = next((por_estado[e] for e in _PRIORIDAD_CALENDARIO if e in por_estado), None)
     if periodo.hasta < vig_desde or periodo.desde > vig_fin:
         estado = "fuera"
     elif elegido is not None:
-        estado = _ESTADO_POR_EXPEDIENTE[elegido["estado"]]
+        estado = _estado_de_expediente_en_calendario(elegido)
     elif hoy < periodo.desde:
         estado = "sin_iniciar"
     elif hoy <= periodo.hasta + timedelta(days=dias_gracia):
@@ -2979,6 +2991,7 @@ def calendario(con, anio, efector=None, tipo=None, sap=None, hoy=None):
             "oc": oc["numero"], "efector": oc["efector"], "sap": oc["sap"], "razon_social": oc["razon_social"],
             "objeto": oc["objeto"], "tipo": oc["tipo"], "vig_desde": oc["vig_desde"], "vig_hasta": fin,
             "vence_pronto": not cerrada and 0 <= (vig_fin - hoy).days <= dias_aviso, "cerrada": cerrada,
+            "centralizada": oc_es_centralizada(con, oc), "finalizada": cerrada or vig_fin < hoy,
             "celdas": celdas,
         })
     return {"anio": anio, "hoy": util.iso(hoy), "estados": ESTADOS_CALENDARIO, "filas": filas}

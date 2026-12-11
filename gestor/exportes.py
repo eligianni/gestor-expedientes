@@ -276,10 +276,7 @@ def exporte_calendario(con, parametros):
     encabezados = ["OC", "Proveedor", "Objeto"] + [m.capitalize() for m in util.MESES] + ["Por vencer"]
     filas = []
     for fila in datos["filas"]:
-        celdas = []
-        for c in fila["celdas"]:
-            marcas = ("●" if c["entrega_enviada"] else "") + ("◆" if c["centralizada_enviada"] else "")
-            celdas.append(c["letra"] + (" " + marcas if marcas else ""))
+        celdas = [c["letra"] for c in fila["celdas"]]
         filas.append([fila["oc"], fila["razon_social"], fila["objeto"] or ""] + celdas
                      + ["Sí" if fila["vence_pronto"] else ""])
     referencias = ", ".join("%s %s" % (letra, estado.replace("_", " ")) for estado, letra in datos["estados"].items())

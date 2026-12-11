@@ -79,8 +79,8 @@ abre el registro. **‹ Atrás** (Alt ←) vuelve a donde estabas y **☰ Oculta
   en montos, cantidades y fechas, como `>=01/08/2026` o `100000..500000`). En **Columnas** se eligen las que se ven;
   **Guardar vista…** guarda columnas, orden y filtros con un nombre (en esta PC). **Exportar a Excel** descarga las
   columnas visibles y todas las filas filtradas, en el mismo orden.
-- El **Calendario** muestra cada OC por mes: `V` validado, `C` en curso, `P` pendiente en plazo, `A` atrasado,
-  `M` pendiente con motivo, `·` sin iniciar, `-` fuera de vigencia. Inicio junta las alertas del día.
+- El **Calendario** (vistas: propias vigentes, centralizadas vigentes, finalizadas, todas): `V` validado (entrega o nota
+  enviada), `F` firmado sin enviar, `C` en curso, `P` pendiente con motivo, `E` sin empezar en plazo, `R` retrasado.
 
 ### OC que llegan por mail (NOTIFICACION OC)
 
@@ -114,7 +114,7 @@ palabra además del color.
   (leer, revisar con las casillas Tomar y aplicar). Tablas: ordenar, filtrar por columna, elegir columnas, guardar una
   vista y exportar a Excel.
 - [ ] Expedientes: los 7 pasos del asistente, pendientes arriba, Copiar en cada texto y avisos legibles.
-- [ ] Centralizadas: tabla por OC y período, N° de CV y de nota, fecha de envío, checklist y marca ◆ cuando se envió.
+- [ ] Centralizadas: tabla por OC y período, N° de CV y de nota, fecha de envío, checklist y `V` cuando se envió la nota.
 - [ ] Entregas: crear, asignar firmados, enviar y descargar el CSV de numeración.
 - [ ] Importar: elegir el Excel, ver el resumen (nuevas, modificadas, sin cambios) y el historial de importaciones.
 - [ ] Configuración: parámetros compartidos, ruta de la base, copia manual y Cerrar programa.

@@ -4695,22 +4695,29 @@ function iniciarExpedientes() {
 
 const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 
-// Los siete estados de una celda (leyenda-calendario): clase de color + letra + nombre, para no depender solo del color.
+// Los estados de una celda (leyenda-calendario): clase de color + letra + nombre, para no depender solo del color.
 const ESTADOS_CALENDARIO = [
-  ["validado", "V", "validado", "firmado, enviado, contabilizado o cerrado"],
-  ["en_curso", "C", "en curso", "borrador, controlado o en firma"],
-  ["pendiente_motivo", "M", "pendiente con motivo", "expediente en espera"],
-  ["pendiente_en_plazo", "P", "pendiente en plazo", "sin expediente, todavía dentro de los días de gracia"],
-  ["atrasado", "A", "atrasado", "sin expediente y pasaron los días de gracia"],
-  ["sin_iniciar", "·", "sin iniciar", "el período todavía no empezó"],
-  ["fuera", "-", "fuera de vigencia", "la OC no cubre ese mes"],
+  ["validado", "V", "Validado", "salió en una entrega enviada o, si es centralizada, ya se envió la nota a Central"],
+  ["firmado", "F", "Firmado, falta enviar", "autorización (o CV de la centralizada) firmada; falta enviar la entrega o la nota"],
+  ["en_curso", "C", "En curso", "expediente en borrador, controlado o en proceso de firma"],
+  ["pendiente_motivo", "P", "Pendiente con motivo", "expediente frenado: falta documentación u otro motivo anotado"],
+  ["pendiente_en_plazo", "E", "Sin empezar, en plazo", "todavía no hay expediente, pero está dentro de los días de gracia"],
+  ["atrasado", "R", "Retrasado", "no hay expediente y ya pasaron los días de gracia"],
+  ["sin_iniciar", "·", "Mes por venir", "el período todavía no empezó"],
+  ["fuera", "-", "No corresponde", "la OC no cubre ese mes o ya está consumida"],
 ];
 const NOMBRE_ESTADO_CAL = Object.fromEntries(ESTADOS_CALENDARIO.map(([clave, , nombre]) => [clave, nombre]));
 const MARCAS_CALENDARIO = [
-  ["vence_pronto", "!", "OC por vencer", "borde naranja en la fila"],
-  ["entrega_enviada", "●", "en entrega enviada", "el expediente salió en una entrega"],
-  ["centralizada_enviada", "◆", "centralizada enviada", "la centralizada del período ya se envió"],
+  ["vence_pronto", "!", "OC por vencer", "rayita naranja a la izquierda de la OC"],
 ];
+// Vistas del calendario (como las de la lista de OC); la de la propia sigla se arma con el efector elegido.
+const VISTAS_CALENDARIO = [
+  ["propias", null, (f) => !f.centralizada && !f.finalizada],
+  ["centralizadas", "Centralizadas vigentes", (f) => f.centralizada && !f.finalizada],
+  ["finalizadas", "Finalizadas", (f) => f.finalizada],
+  ["todas", "Todas", () => true],
+];
+const calEstado = { vista: "propias" };
 
 function pintarLeyendaCalendario() {
   const leyenda = document.getElementById("leyenda-calendario");
@@ -4755,23 +4762,30 @@ async function pedirCalendario() {
       el("button", { type: "button", clase: "enlace", texto: "OC " + fila.oc, onclick: () => irAOC(fila.oc) }),
       el("span", { clase: "sec", texto: " · " + fila.razon_social }),
       fila.vence_pronto ? el("span", { clase: "pastilla pastilla-aviso cal-aviso-vence", texto: "! vence " + corta(fila.vig_hasta) }) : null,
+      fila.centralizada ? el("span", { clase: "pastilla pastilla-violeta", texto: "Centralizada" }) : null,
       fila.cerrada ? el("span", { clase: "pastilla pastilla-exito", texto: "Cerrada · consumida" }) : null),
     ...fila.celdas.map((celda, i) => celdaCalendario(fila, celda, i, datos.anio))));
+  const vistas = VISTAS_CALENDARIO.map(([clave, titulo, filtro]) => [clave,
+    titulo || (estado.efector === "Ambos" ? "Propias vigentes" : estado.efector + " vigentes"), datos.filas.filter(filtro).length]);
+  const vista = VISTAS_CALENDARIO.find(([clave]) => clave === calEstado.vista) || VISTAS_CALENDARIO[0];
+  const visibles = datos.filas.filter(vista[2]);
+  const filasVisibles = filas.filter((_, i) => vista[2](datos.filas[i]));
   vaciar(contenedor,
-    barraLista(null, null, null, cuentaDe(datos.filas.length, "OC", "OC") + " · " + datos.anio,
+    barraLista(vistas, vista[0], (clave) => { calEstado.vista = clave; pedirCalendario(); },
+      cuentaDe(visibles.length, "OC", "OC") + " · " + datos.anio,
       botonesExporte("calendario", { anio: datos.anio, efector: estado.efector === "Ambos" ? "" : estado.efector, tipo, sap },
-        "del calendario " + datos.anio)),
-    el("div", { clase: "tabla-desplazable" },
-      el("table", { clase: "calendario tablero-centralizadas" }, el("thead", {}, encabezado), el("tbody", {}, ...filas))));
+        "del calendario " + datos.anio), "Vistas del calendario"),
+    filasVisibles.length
+      ? el("div", { clase: "tabla-desplazable" },
+        el("table", { clase: "calendario tablero-centralizadas" }, el("thead", {}, encabezado), el("tbody", {}, ...filasVisibles)))
+      : el("p", { clase: "texto-suave", texto: "No hay OC en esta vista." }));
 }
 
 function celdaCalendario(fila, celda, indice, anio) {
-  const marcas = (celda.entrega_enviada ? "●" : "") + (celda.centralizada_enviada ? "◆" : "");
   const etiqueta = MESES[indice] + " " + anio + ": " + NOMBRE_ESTADO_CAL[celda.estado]
-    + (celda.entrega_enviada ? ", en entrega enviada" : "") + (celda.centralizada_enviada ? ", centralizada enviada" : "")
-    + " — OC " + fila.oc;
+    + (celda.expediente_id ? " (expediente " + celda.expediente_id + ")" : "") + " — OC " + fila.oc;
   const td = el("td", { clase: "celda-tablero cal-celda cal-" + celda.estado, "aria-label": etiqueta, title: etiqueta },
-    el("span", { "aria-hidden": "true", texto: celda.letra + (marcas ? " " + marcas : "") }));
+    el("span", { "aria-hidden": "true", texto: celda.letra }));
   if (celda.estado === "fuera") return td;
   td.tabIndex = 0;
   td.setAttribute("role", "button");
@@ -5561,9 +5575,9 @@ function iniciarCentralizadas() {
 // --- Centralizadas: tabla OC × período con CV, nota, fecha de envío y checklist ----------
 
 const ESTADOS_TABLERO = {
-  validado: ["V", "Validado", "exito"], cv_firmado: ["F", "CV firmado", "violeta"], en_curso: ["C", "En curso", "info"],
-  pendiente: ["P", "Pendiente (en plazo)", "aviso"], atrasado: ["A", "Atrasado", "error"], sin_iniciar: ["·", "Todavía no empezó", "neutra"],
-  fuera: ["-", "Fuera de la vigencia", "neutra"],
+  validado: ["V", "Validado (nota enviada)", "exito"], cv_firmado: ["F", "CV firmado, falta la nota", "violeta"],
+  en_curso: ["C", "En curso", "info"], pendiente: ["E", "Sin empezar, en plazo", "aviso"], atrasado: ["R", "Retrasado", "error"],
+  sin_iniciar: ["·", "Mes por venir", "neutra"], fuera: ["-", "No corresponde", "neutra"],
 };
 
 /** Tablero: una fila por OC centralizada y efector, un mes por columna con el estado de su validación. */
