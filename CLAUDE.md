@@ -226,7 +226,7 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   lo muestra con 4 y se comparan por valor (`util.misma_factura`).
 - Certificado de validación: en bienes, vigencia «-» y «Entrega» Total (este remito entrega toda la OC) o Parcial;
   «Fecha de Entrega» = fin del período en servicios (octubre → 31/10; 9/10 al 8/11 → 8/11);
-  en bienes, la fecha de firma del remito si la tiene, si no la del remito. Lleva todos los renglones (cantidad y fecha «-» si no hubo entrega, `negocio.SIN_ENTREGA_CV`), cantidad de la OC sin unidad, objeto con
+  en bienes, la fecha de firma del remito si la tiene, si no la del remito (con varios remitos, una sola: la última en que se entregó ese renglón). Lleva todos los renglones (cantidad y fecha «-» si no hubo entrega, `negocio.SIN_ENTREGA_CV`), cantidad de la OC sin unidad, objeto con
   mayúscula inicial y la celda de la fecha ensanchada (`docx_gen._ensanchar_fecha`, sin tocar la plantilla). No necesita factura ni SII (`textos.referencia_cv`, solo razón y período). Botón en el paso 2
   y en el 5 (`botonCertificado`): primero `GET .../cv/verificar` (422 con lo que falta) y después baja `cv.docx`.
 - Subrenglones (1-10, 1-20…): sin columna propia, en `renglon.crudo["_subrenglones"]` (`negocio.subrenglones_de`); se

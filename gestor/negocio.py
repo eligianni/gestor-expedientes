@@ -2226,6 +2226,7 @@ def datos_cv(con, id_expediente):
     # en bienes y provisiones, la fecha de firma del remito si la tiene y, si no, la del remito.
     fin_periodo = (util.ddmmaaaa(util.fecha_desde_texto(ctx["periodo_hasta"]))
                    if oc["tipo"] == "SERVICIO" and ctx.get("periodo_hasta") else None)
+    # Con varios remitos va una sola fecha por renglón: la última en que se entregó.
     fechas = {}
     for remito in exp["datos"]["remitos"]:
         fecha_remito = remito.get("fecha_firma") or remito.get("fecha")
@@ -2236,9 +2237,12 @@ def datos_cv(con, id_expediente):
                 pos = int(item.get("pos"))
             except (TypeError, ValueError):
                 continue
-            fecha = fin_periodo or util.ddmmaaaa(util.fecha_desde_texto(fecha_remito))
-            if fecha not in fechas.setdefault(pos, []):
-                fechas[pos].append(fecha)
+            if item.get("cantidad") not in (None, "") and _cantidad(item.get("cantidad")) == 0:
+                continue  # el renglón figura en el remito pero no se entregó
+            fecha = util.fecha_desde_texto(fecha_remito) if fecha_remito else None
+            if fecha is not None and (pos not in fechas or fecha > fechas[pos]):
+                fechas[pos] = fecha
+            fechas.setdefault(pos, None)
     previos = _consumido_antes(con, exp)
     # Centralizada: el certificado es del efector, con su cantidad de cada renglón (y sin los renglones de otro efector).
     del_efector = exp["efector"] if oc.get("centralizada") else None
@@ -2253,7 +2257,7 @@ def datos_cv(con, id_expediente):
                 continue
         if entregada != cantidad_oc:
             completa = False
-        fecha = ", ".join(fechas.get(pos, []))
+        fecha = fin_periodo if (fin_periodo and pos in fechas) else (util.ddmmaaaa(fechas[pos]) if fechas.get(pos) else "")
         subrenglones = subrenglones_de(renglon)
         if subrenglones:
             # Con subrenglones (1-10, 1-20…) va uno por fila; lo entregado se asigna en orden: se completa el primero y
