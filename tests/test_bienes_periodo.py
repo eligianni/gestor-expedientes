@@ -38,6 +38,31 @@ class PruebaPeriodoPorRemito(ayudas.CasoConServidor):
         self.assertEqual((cv["vigencia"], cv["periodo_texto"], cv["entrega"]), ("-", "SEPTIEMBRE 2026", "Total"))
         self.assertEqual((cv["renglones"][0]["cantidad_entregada"], cv["renglones"][0]["fecha_entrega"]), ("1400", "10/09/2026"))
 
+    def test_renglon_sin_entrega_lleva_guiones(self):
+        renglones = [{"pos": 1, "descripcion": "EQUIPO DE CIRUGIA GENERAL", "cantidad": "1400", "unidad": "UN", "precio_centavos": 100},
+                     {"pos": 2, "descripcion": "SONDA", "cantidad": "50", "unidad": "UN", "precio_centavos": 100}]
+        negocio.crear_oc_manual(self.con, _oc("4500595496", "BIEN", renglones=renglones))
+        exp = self._con_remito("4500595496", "2026-09-10", cantidad="400")
+        filas = negocio.datos_cv(self.con, exp["id"])["datos"]["renglones"]
+        self.assertEqual([(f["renglon"], f["cantidad_entregada"], f["fecha_entrega"]) for f in filas],
+                         [("1", "400", "10/09/2026"), ("2", "-", "-")])
+
+    def test_con_dos_remitos_va_la_ultima_fecha(self):
+        renglones = [{"pos": 1, "descripcion": "EQUIPO DE CIRUGIA GENERAL", "cantidad": "1400", "unidad": "UN", "precio_centavos": 100},
+                     {"pos": 2, "descripcion": "SONDA", "cantidad": "50", "unidad": "UN", "precio_centavos": 100}]
+        negocio.crear_oc_manual(self.con, _oc("4500595497", "BIEN", renglones=renglones))
+        exp = negocio.crear_expediente(self.con, {"tipo": "COMUN", "oc": "4500595497"})
+        exp = negocio.pegar_remitos(self.con, exp["id"], exp["version"], None, remitos=[
+            {"numero": "00023-00090375", "fecha": "2026-11-11"}, {"numero": "00023-00090374", "fecha": "2026-11-06"}])
+        remitos = exp["datos"]["remitos"]
+        for r in remitos:
+            ultimo = r["numero"].endswith("75")
+            r["items"] = [{"pos": 1, "cantidad": "700", "codigo": ""}, {"pos": 2, "cantidad": "0" if ultimo else "50", "codigo": ""}]
+        exp = negocio.actualizar_expediente(self.con, exp["id"], exp["version"], {"datos": {"remitos": remitos}})
+        filas = negocio.datos_cv(self.con, exp["id"])["datos"]["renglones"]
+        # El renglón 1 se entregó en los dos remitos: va la última fecha. El 2, solo en el del 06/11.
+        self.assertEqual([(f["renglon"], f["fecha_entrega"]) for f in filas], [("1", "11/11/2026"), ("2", "06/11/2026")])
+
     def test_bien_entrega_parcial(self):
         negocio.crear_oc_manual(self.con, _oc("4500595495", "BIEN"))
         exp = self._con_remito("4500595495", "2026-09-10", cantidad="400")

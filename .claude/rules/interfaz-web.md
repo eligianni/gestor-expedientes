@@ -12,7 +12,7 @@ paths:
 - Una `<section id="pantalla-...">` por pantalla; el menu lateral muestra una y oculta las demas (`hidden`).
 - Todo texto visible en espanol. Letra base 14 px (Inter). Botones minimo 44x44 px.
 - Colores SOLO como variables CSS definidas en `:root` de `web/style.css` (ver CLAUDE.md, Sistema visual).
-- Cada estado del calendario tiene color Y letra/icono (no solo color): V, C, P, A, M, -, y ◆ / ● para marcas.
+- Cada estado del calendario tiene color Y letra (no solo color): V (entrega o nota enviada), F, C, P (con motivo), E, R, ·, -.
 - Foco visible: `outline: 3px solid var(--foco); outline-offset: 2px` en todo elemento interactivo.
 - Toda llamada a la API pasa por `api(metodo, ruta, cuerpo)` en `app.js`, que muestra `error.mensaje`
   en la region `#avisos` (`aria-live="polite"`). Un 409 muestra el mensaje de version y un boton Recargar.

@@ -1707,6 +1707,9 @@ def _cantidad(valor):
         return Decimal(0)
 
 
+SIN_ENTREGA_CV = "-"  # en el CV, cantidad y fecha de un renglón sin entregas
+
+
 def _cantidad_texto(numero):
     """Decimal → texto sin ceros de más ni exponente: Decimal("8.000") → "8"."""
     if numero == 0:
@@ -2223,6 +2226,7 @@ def datos_cv(con, id_expediente):
     # en bienes y provisiones, la fecha de firma del remito si la tiene y, si no, la del remito.
     fin_periodo = (util.ddmmaaaa(util.fecha_desde_texto(ctx["periodo_hasta"]))
                    if oc["tipo"] == "SERVICIO" and ctx.get("periodo_hasta") else None)
+    # Con varios remitos va una sola fecha por renglón: la última en que se entregó.
     fechas = {}
     for remito in exp["datos"]["remitos"]:
         fecha_remito = remito.get("fecha_firma") or remito.get("fecha")
@@ -2233,9 +2237,12 @@ def datos_cv(con, id_expediente):
                 pos = int(item.get("pos"))
             except (TypeError, ValueError):
                 continue
-            fecha = fin_periodo or util.ddmmaaaa(util.fecha_desde_texto(fecha_remito))
-            if fecha not in fechas.setdefault(pos, []):
-                fechas[pos].append(fecha)
+            if item.get("cantidad") not in (None, "") and _cantidad(item.get("cantidad")) == 0:
+                continue  # el renglón figura en el remito pero no se entregó
+            fecha = util.fecha_desde_texto(fecha_remito) if fecha_remito else None
+            if fecha is not None and (pos not in fechas or fecha > fechas[pos]):
+                fechas[pos] = fecha
+            fechas.setdefault(pos, None)
     previos = _consumido_antes(con, exp)
     # Centralizada: el certificado es del efector, con su cantidad de cada renglón (y sin los renglones de otro efector).
     del_efector = exp["efector"] if oc.get("centralizada") else None
@@ -2250,7 +2257,7 @@ def datos_cv(con, id_expediente):
                 continue
         if entregada != cantidad_oc:
             completa = False
-        fecha = ", ".join(fechas.get(pos, []))
+        fecha = fin_periodo if (fin_periodo and pos in fechas) else (util.ddmmaaaa(fechas[pos]) if fechas.get(pos) else "")
         subrenglones = subrenglones_de(renglon)
         if subrenglones:
             # Con subrenglones (1-10, 1-20…) va uno por fila; lo entregado se asigna en orden: se completa el primero y
@@ -2267,17 +2274,17 @@ def datos_cv(con, id_expediente):
                     "renglon": "%d-%s" % (pos, sub.get("pos")),
                     "descripcion": sub.get("descripcion") or renglon.get("descripcion") or "",
                     "cantidad_oc": _cantidad_texto(capacidad),
-                    "cantidad_entregada": _cantidad_texto(toma),
-                    "fecha_entrega": fecha if toma else "",
+                    "cantidad_entregada": _cantidad_texto(toma) if toma else SIN_ENTREGA_CV,
+                    "fecha_entrega": fecha if toma else SIN_ENTREGA_CV,
                 })
             continue
-        # Van todos los renglones de la OC, también los que no tuvieron entregas (cantidad 0); sin la unidad.
+        # Van todos los renglones de la OC, también los que no tuvieron entregas (con «-»); sin la unidad.
         filas.append({
             "renglon": str(pos),
             "descripcion": renglon.get("descripcion") or "",
             "cantidad_oc": _cantidad_texto(cantidad_oc),
-            "cantidad_entregada": _cantidad_texto(entregada),
-            "fecha_entrega": fecha,
+            "cantidad_entregada": _cantidad_texto(entregada) if entregada else SIN_ENTREGA_CV,
+            "fecha_entrega": fecha if entregada else SIN_ENTREGA_CV,
         })
     hasta = util.fecha_desde_texto(ctx["periodo_hasta"]) if ctx.get("periodo_hasta") else None
     hoy = util.fecha_desde_texto(db.ahora_utc()[:10])
@@ -2598,11 +2605,14 @@ def tramitar(con, id_expediente, version, accion, valores=None):
         if not numero or not numero.startswith("EX-"):
             raise ErrorValidacion("Cargá el N° de expediente (EX-…).")
     parcial = _gde_parcial(valores.get("gde")) if accion in ("gde", "gde_fila") else None
-    documento = None
+    documento = contable = None
     if accion == "factura_doc":
         documento = str(valores.get("documento") or "").strip()
         if not re.fullmatch(r"[0-9A-Za-z-]{1,20}", documento):
-            raise ErrorValidacion("Cargá el N° de documento de la factura en SAP (solo números).")
+            raise ErrorValidacion("Cargá el N° de documento de compras de la factura en SAP (solo números).")
+        contable = str(valores.get("documento_contable") or "").strip()
+        if contable and not re.fullmatch(r"[0-9A-Za-z-]{1,20}", contable):
+            raise ErrorValidacion("El N° de documento contable de la factura en SAP va solo con números.")
     if accion == "factura_estado" and valores.get("estado") not in ESTADOS_FACTURA_SAP:
         raise ErrorValidacion("El estado de la factura en SAP es PRELIMINAR o DEFINITIVA.")
     with db.transaccion(con):
@@ -2654,6 +2664,8 @@ def tramitar(con, id_expediente, version, accion, valores=None):
             if tramite.get("factura_sap_doc") != documento:
                 tramite["factura_sap_estado"] = "PRELIMINAR"
             tramite["factura_sap_doc"] = documento
+            if "documento_contable" in valores:
+                tramite["factura_sap_doc_contable"] = contable
             tramite["factura_sap"] = tramite.get("factura_sap") or hoy
         elif accion == "factura_estado":
             if not tramite.get("factura_sap_doc"):
@@ -2854,20 +2866,32 @@ def revisar_comprobantes(con, id_expediente, factura=None, sii=None, cuit_emisor
 
 # --- Calendario (paso 22) ---------------------------------------------------
 
+# Letra de cada estado de la celda (siempre con letra, no solo color). «Validado» es lo ya enviado: el expediente salió en
+# una entrega enviada o, en una centralizada, se mandó la nota. Firmado pero sin enviar es «F».
 ESTADOS_CALENDARIO = {
-    "fuera": "-", "validado": "V", "en_curso": "C", "pendiente_motivo": "M",
-    "pendiente_en_plazo": "P", "atrasado": "A", "sin_iniciar": "·",
+    "fuera": "-", "validado": "V", "firmado": "F", "en_curso": "C", "pendiente_motivo": "P",
+    "pendiente_en_plazo": "E", "atrasado": "R", "sin_iniciar": "·",
 }
 _ESTADO_POR_EXPEDIENTE = {
-    "FIRMADO": "validado", "COMPLETO": "validado", "ENVIADO": "validado", "CONTABILIZADO": "validado", "CERRADO": "validado",
+    "FIRMADO": "firmado", "COMPLETO": "firmado",
+    # estados de cierre (migrados o de los circuitos viejos): ya salieron
+    "ENVIADO": "validado", "CONTABILIZADO": "validado", "CERRADO": "validado", "FINALIZADO": "validado",
     "BORRADOR": "en_curso", "CONTROLADO": "en_curso", "EN_FIRMA": "en_curso",
     "PENDIENTE": "pendiente_motivo",
     # correctivo y pago eventual
     "RECIBIDO_MANTENIMIENTO": "en_curso", "INFORME_ECONOMICO": "en_curso", "DEVUELTO": "en_curso",
     "PARA_FACTURAR": "en_curso", "ARMADO": "en_curso", "EN_DTO_ECONOMICO_CONTABLE": "en_curso",
-    "FINALIZADO": "validado",
 }
-_PRIORIDAD_CALENDARIO = ("validado", "en_curso", "pendiente_motivo")
+_PRIORIDAD_CALENDARIO = ("validado", "firmado", "en_curso", "pendiente_motivo")
+
+
+def _estado_de_expediente_en_calendario(exp):
+    """validado si salió en una entrega enviada o es una centralizada con la nota enviada; si no, según su estado."""
+    if exp.get("estado_entrega") == "ENVIADA":
+        return "validado"
+    if exp.get("tipo") == "CENTRALIZADA" and centralizada_enviada(exp):
+        return "validado"
+    return _ESTADO_POR_EXPEDIENTE.get(exp["estado"], "en_curso")
 
 
 def _fecha_hoy(hoy):
@@ -2898,14 +2922,14 @@ def _celda_calendario(periodo, vig_desde, vig_fin, expedientes, hoy, dias_gracia
              "expediente_id": None, "entrega_enviada": False, "centralizada_enviada": False}
     por_estado = {}
     for exp in expedientes:
-        por_estado.setdefault(_ESTADO_POR_EXPEDIENTE.get(exp["estado"]), exp)
+        por_estado.setdefault(_estado_de_expediente_en_calendario(exp), exp)
     celda["entrega_enviada"] = any(e["estado_entrega"] == "ENVIADA" for e in expedientes)
     celda["centralizada_enviada"] = any(e["tipo"] == "CENTRALIZADA" and centralizada_enviada(e) for e in expedientes)
     elegido = next((por_estado[e] for e in _PRIORIDAD_CALENDARIO if e in por_estado), None)
     if periodo.hasta < vig_desde or periodo.desde > vig_fin:
         estado = "fuera"
     elif elegido is not None:
-        estado = _ESTADO_POR_EXPEDIENTE[elegido["estado"]]
+        estado = _estado_de_expediente_en_calendario(elegido)
     elif hoy < periodo.desde:
         estado = "sin_iniciar"
     elif hoy <= periodo.hasta + timedelta(days=dias_gracia):
@@ -2967,6 +2991,7 @@ def calendario(con, anio, efector=None, tipo=None, sap=None, hoy=None):
             "oc": oc["numero"], "efector": oc["efector"], "sap": oc["sap"], "razon_social": oc["razon_social"],
             "objeto": oc["objeto"], "tipo": oc["tipo"], "vig_desde": oc["vig_desde"], "vig_hasta": fin,
             "vence_pronto": not cerrada and 0 <= (vig_fin - hoy).days <= dias_aviso, "cerrada": cerrada,
+            "centralizada": oc_es_centralizada(con, oc), "finalizada": cerrada or vig_fin < hoy,
             "celdas": celdas,
         })
     return {"anio": anio, "hoy": util.iso(hoy), "estados": ESTADOS_CALENDARIO, "filas": filas}

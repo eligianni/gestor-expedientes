@@ -91,7 +91,7 @@ class PruebaDocx(ayudas.CasoConServidor):
             "descripcion": "SERV CONTROL DE PLAGAS ADICIONAL", "cantidad": "3", "unidad": "UN", "precio_centavos": 100000})
         filas = _filas_de_renglones(self.servidor.get("/api/expedientes/%d/cv.docx" % exp["id"]).cuerpo)
         self.assertEqual(filas, [["1", "SERV INTEGRAL CONTROL DE PLAGAS", "9", "1", "31/08/2026"],
-                                 ["2", "SERV CONTROL DE PLAGAS ADICIONAL", "3", "0", ""]])
+                                 ["2", "SERV CONTROL DE PLAGAS ADICIONAL", "3", "-", "-"]])
 
     def test_cv_conserva_partes_no_tocadas(self):
         exp = self._efia()

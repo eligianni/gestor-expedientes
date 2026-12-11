@@ -50,14 +50,14 @@ class PruebaSubrenglones(ayudas.CasoConServidor):
         primero = self._expediente("2026-05", "1")
         filas = negocio.datos_cv(self.con, primero["id"])["datos"]["renglones"]
         self.assertEqual([(f["renglon"], f["cantidad_oc"], f["cantidad_entregada"]) for f in filas],
-                         [("1-10", "8", "1"), ("1-20", "4", "0"), ("2-10", "1", "0")])
+                         [("1-10", "8", "1"), ("1-20", "4", "-"), ("2-10", "1", "-")])
         self.assertEqual(filas[0]["descripcion"], "MANT. PRED. PREV DE ASCENSORES Y MONTACARGAS 2026")
         # Con los 8 meses de 2026 ya validados, el mes siguiente va al 1-20.
         for mes in ("2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12"):
             self._expediente(mes, "1")
         siguiente = self._expediente("2027-01", "1")
         filas = negocio.datos_cv(self.con, siguiente["id"])["datos"]["renglones"]
-        self.assertEqual([(f["renglon"], f["cantidad_entregada"]) for f in filas], [("1-10", "0"), ("1-20", "1"), ("2-10", "0")])
+        self.assertEqual([(f["renglon"], f["cantidad_entregada"]) for f in filas], [("1-10", "-"), ("1-20", "1"), ("2-10", "-")])
 
     def test_editar_a_mano_y_la_importacion_no_los_borra(self):
         renglon = next(r for r in self.ficha["renglones"] if r["pos"] == 1)

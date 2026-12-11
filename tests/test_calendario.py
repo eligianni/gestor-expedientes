@@ -4,8 +4,8 @@ import unittest
 from gestor import db, negocio
 from tests import ayudas, datos_prueba
 
-LETRAS = {"fuera": "-", "validado": "V", "en_curso": "C", "pendiente_motivo": "M",
-          "pendiente_en_plazo": "P", "atrasado": "A", "sin_iniciar": "·"}
+LETRAS = {"fuera": "-", "validado": "V", "firmado": "F", "en_curso": "C", "pendiente_motivo": "P",
+          "pendiente_en_plazo": "E", "atrasado": "R", "sin_iniciar": "·"}
 
 
 class PruebaCalendario(ayudas.CasoConServidor):
@@ -52,7 +52,9 @@ class PruebaCalendario(ayudas.CasoConServidor):
         fila = self._fila_efia(self._calendario("2026-09-20"))
         estados = [c["estado"] for c in fila["celdas"]]
         self.assertEqual(len(estados), 12)
-        self.assertEqual(estados[7], "validado")
+        # Firmado pero sin enviar: «F»; validado es recién cuando sale en una entrega enviada (ver test_entregas).
+        self.assertEqual(estados[7], "firmado")
+        self.assertEqual((fila["centralizada"], fila["finalizada"]), (False, False))
         self.assertEqual(fila["celdas"][7]["expediente_id"], exp["id"])
         self.assertEqual(estados[6], "atrasado")
         self.assertEqual(estados[8], "pendiente_en_plazo")
@@ -92,8 +94,8 @@ class PruebaCalendario(ayudas.CasoConServidor):
                     self.assertEqual(celda["letra"], LETRAS[celda["estado"]])
                     self.assertIn("expediente_id", celda)
         sin_iniciar = self._fila_efia(self._calendario("2026-01-05"))["celdas"]
-        self.assertEqual([c["letra"] for c in sin_iniciar[1:9]], ["·"] * 6 + ["V", "·"])  # agosto ya tiene expediente
-        self.assertEqual(sin_iniciar[0]["letra"], "P")
+        self.assertEqual([c["letra"] for c in sin_iniciar[1:9]], ["·"] * 6 + ["F", "·"])  # agosto ya tiene expediente
+        self.assertEqual(sin_iniciar[0]["letra"], "E")
         # año inválido → 400
         self.assertEqual(self.servidor.get("/api/calendario?anio=dos").estado, 400)
 

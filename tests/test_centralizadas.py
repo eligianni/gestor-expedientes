@@ -137,6 +137,9 @@ class PruebaCentralizadas(ayudas.CasoConServidor):
         fila = next(f for f in calendario["filas"] if f["oc"] == OC_CENTRAL)
         self.assertTrue(fila["celdas"][7]["centralizada_enviada"])
         self.assertFalse(fila["celdas"][6]["centralizada_enviada"])
+        # Con la nota enviada el mes queda validado; la OC sale en la vista de centralizadas.
+        self.assertEqual(fila["celdas"][7]["estado"], "validado")
+        self.assertTrue(fila["centralizada"])
         lista = self.servidor.get("/api/centralizadas?anio=2026").json()["datos"]
         self.assertEqual([(c["id"], c["periodo"], c["enviada"]) for c in lista["expedientes"]], [(exp["id"], "2026-08", True)])
         # versión vieja → 409

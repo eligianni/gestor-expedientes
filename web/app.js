@@ -773,7 +773,11 @@ async function listarOC() {
   }
   const hoy = hoyIso();
   const limite = new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10);
-  const vista = VISTAS_OC.find(([clave]) => clave === ocEstado.vista) || VISTAS_OC[0];
+  // Al buscar se muestran todas (también las cerradas o consumidas), salvo que se elija otra vista para esa búsqueda;
+  // y si la vista elegida queda vacía pero hay OC que coinciden, también se muestran todas.
+  const elegida = texto && ocEstado.vistaBusqueda !== texto ? "todas" : ocEstado.vista;
+  let vista = VISTAS_OC.find(([clave]) => clave === elegida) || VISTAS_OC[0];
+  if (texto && !ocs.some((oc) => vista[2](oc, hoy, limite))) vista = VISTAS_OC.find(([clave]) => clave === "todas");
   const visibles = ocs.filter((oc) => vista[2](oc, hoy, limite));
   const ambos = estado.efector === "Ambos";
   const filas = visibles.map((oc) => {
@@ -791,7 +795,7 @@ async function listarOC() {
     ["Observaciones", "col-etiquetas"]].filter(Boolean);
   vaciar(lista,
     barraLista(VISTAS_OC.map(([clave, titulo, filtro]) => [clave, titulo, ocs.filter((oc) => filtro(oc, hoy, limite)).length]), vista[0],
-      (clave) => { ocEstado.vista = clave; listarOC(); }, cuentaDe(visibles.length, "OC", "OC"),
+      (clave) => { ocEstado.vista = clave; ocEstado.vistaBusqueda = texto; listarOC(); }, cuentaDe(visibles.length, "OC", "OC"),
       botonesExporte("seguimiento-oc", { efector: ambos ? "" : estado.efector, q: texto }, "del seguimiento de OC"), "Vistas de OC"),
     visibles.length ? tablaLista(encabezados, filas) : el("p", { clase: "texto-suave", texto: "No hay OC en esta vista." }));
 }
@@ -2526,7 +2530,7 @@ function pintarEncabezadoAsistente() {
     dato("Estado", ESTADOS_TEXTO[exp.estado] || exp.estado),
     exp.entrega_id ? dato("Entrega", el("button", { type: "button", clase: "enlace", texto: "Ver la entrega",
       onclick: () => { entEstado.abierta = exp.entrega_id; mostrarPantalla("pantalla-entregas", true); } })) : null,
-    tramite.factura_sap_doc ? dato("Factura SAP", el("span", { clase: "mono", texto: tramite.factura_sap_doc }), " ",
+    tramite.factura_sap_doc ? dato("Factura SAP", el("span", { clase: "mono", texto: documentosSap(tramite) }), " ",
       pastillaFacturaSap(tramite)) : null));
   const historial = (datos.historial || []).slice(-4).reverse();
   vaciar(document.getElementById("asistente-actividad"), el("h3", { clase: "lateral-titulo", texto: "Actividad reciente" }),
@@ -4415,19 +4419,8 @@ async function pintarPasoFacturaSap() {
     // En el orden de la planilla de carga en SAP (igual que la hoja «Factura SAP» del Excel de la entrega).
     const exp = expEstado.exp;
     const factura = exp.datos.factura || {};
-    partes.push(tablaCopiar([
-      filaCopiar("Proveedor", exp.razon_social || ""),
-      filaCopiar("Fecha doc.", f.fecha_documento),
-      filaCopiar("N° de factura", (factura.numero || exp.factura || "").replace(/[\s-]/g, "").toUpperCase()),
-      filaCopiar("Fecha contab.", f.fecha_contabilizacion),
-      filaCopiar("Importe SAP", importeSap(factura.centavos)),
-      filaCopiar("Txt. datos básicos (" + f.largo_texto + " caracteres)", f.texto),
-      filaCopiar("OC", exp.oc || ""),
-      filaCopiar("Asignación", f.asignacion),
-      filaCopiar("Txt. cabecera (al ingresar)", f.txt_cabecera_ingreso),
-      filaCopiar("Txt. cabecera (después, en lugar de los ceros)", f.txt_cabecera),
-      filaCopiar("Tipo doc.", f.clase),
-      filaCopiar("EE", f.expediente)]));
+    partes.push(tablaDatosSap(exp.oc, exp.razon_social, exp.sap,
+      (factura.numero || exp.factura || "").replace(/[\s-]/g, "").toUpperCase(), factura.centavos, f));
   }
   partes.push(marcaHecho("factura_sap", tramite.factura_sap, "Marcar factura ingresada en SAP", "Factura ingresada en SAP"));
   vaciar(contenedor, ...partes);
@@ -4702,22 +4695,29 @@ function iniciarExpedientes() {
 
 const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 
-// Los siete estados de una celda (leyenda-calendario): clase de color + letra + nombre, para no depender solo del color.
+// Los estados de una celda (leyenda-calendario): clase de color + letra + nombre, para no depender solo del color.
 const ESTADOS_CALENDARIO = [
-  ["validado", "V", "validado", "firmado, enviado, contabilizado o cerrado"],
-  ["en_curso", "C", "en curso", "borrador, controlado o en firma"],
-  ["pendiente_motivo", "M", "pendiente con motivo", "expediente en espera"],
-  ["pendiente_en_plazo", "P", "pendiente en plazo", "sin expediente, todavía dentro de los días de gracia"],
-  ["atrasado", "A", "atrasado", "sin expediente y pasaron los días de gracia"],
-  ["sin_iniciar", "·", "sin iniciar", "el período todavía no empezó"],
-  ["fuera", "-", "fuera de vigencia", "la OC no cubre ese mes"],
+  ["validado", "V", "Validado", "salió en una entrega enviada o, si es centralizada, ya se envió la nota a Central"],
+  ["firmado", "F", "Firmado, falta enviar", "autorización (o CV de la centralizada) firmada; falta enviar la entrega o la nota"],
+  ["en_curso", "C", "En curso", "expediente en borrador, controlado o en proceso de firma"],
+  ["pendiente_motivo", "P", "Pendiente con motivo", "expediente frenado: falta documentación u otro motivo anotado"],
+  ["pendiente_en_plazo", "E", "Sin empezar, en plazo", "todavía no hay expediente, pero está dentro de los días de gracia"],
+  ["atrasado", "R", "Retrasado", "no hay expediente y ya pasaron los días de gracia"],
+  ["sin_iniciar", "·", "Mes por venir", "el período todavía no empezó"],
+  ["fuera", "-", "No corresponde", "la OC no cubre ese mes o ya está consumida"],
 ];
 const NOMBRE_ESTADO_CAL = Object.fromEntries(ESTADOS_CALENDARIO.map(([clave, , nombre]) => [clave, nombre]));
 const MARCAS_CALENDARIO = [
-  ["vence_pronto", "!", "OC por vencer", "borde naranja en la fila"],
-  ["entrega_enviada", "●", "en entrega enviada", "el expediente salió en una entrega"],
-  ["centralizada_enviada", "◆", "centralizada enviada", "la centralizada del período ya se envió"],
+  ["vence_pronto", "!", "OC por vencer", "rayita naranja a la izquierda de la OC"],
 ];
+// Vistas del calendario (como las de la lista de OC); la de la propia sigla se arma con el efector elegido.
+const VISTAS_CALENDARIO = [
+  ["propias", null, (f) => !f.centralizada && !f.finalizada],
+  ["centralizadas", "Centralizadas vigentes", (f) => f.centralizada && !f.finalizada],
+  ["finalizadas", "Finalizadas", (f) => f.finalizada],
+  ["todas", "Todas", () => true],
+];
+const calEstado = { vista: "propias" };
 
 function pintarLeyendaCalendario() {
   const leyenda = document.getElementById("leyenda-calendario");
@@ -4762,23 +4762,30 @@ async function pedirCalendario() {
       el("button", { type: "button", clase: "enlace", texto: "OC " + fila.oc, onclick: () => irAOC(fila.oc) }),
       el("span", { clase: "sec", texto: " · " + fila.razon_social }),
       fila.vence_pronto ? el("span", { clase: "pastilla pastilla-aviso cal-aviso-vence", texto: "! vence " + corta(fila.vig_hasta) }) : null,
+      fila.centralizada ? el("span", { clase: "pastilla pastilla-violeta", texto: "Centralizada" }) : null,
       fila.cerrada ? el("span", { clase: "pastilla pastilla-exito", texto: "Cerrada · consumida" }) : null),
     ...fila.celdas.map((celda, i) => celdaCalendario(fila, celda, i, datos.anio))));
+  const vistas = VISTAS_CALENDARIO.map(([clave, titulo, filtro]) => [clave,
+    titulo || (estado.efector === "Ambos" ? "Propias vigentes" : estado.efector + " vigentes"), datos.filas.filter(filtro).length]);
+  const vista = VISTAS_CALENDARIO.find(([clave]) => clave === calEstado.vista) || VISTAS_CALENDARIO[0];
+  const visibles = datos.filas.filter(vista[2]);
+  const filasVisibles = filas.filter((_, i) => vista[2](datos.filas[i]));
   vaciar(contenedor,
-    barraLista(null, null, null, cuentaDe(datos.filas.length, "OC", "OC") + " · " + datos.anio,
+    barraLista(vistas, vista[0], (clave) => { calEstado.vista = clave; pedirCalendario(); },
+      cuentaDe(visibles.length, "OC", "OC") + " · " + datos.anio,
       botonesExporte("calendario", { anio: datos.anio, efector: estado.efector === "Ambos" ? "" : estado.efector, tipo, sap },
-        "del calendario " + datos.anio)),
-    el("div", { clase: "tabla-desplazable" },
-      el("table", { clase: "calendario tablero-centralizadas" }, el("thead", {}, encabezado), el("tbody", {}, ...filas))));
+        "del calendario " + datos.anio), "Vistas del calendario"),
+    filasVisibles.length
+      ? el("div", { clase: "tabla-desplazable" },
+        el("table", { clase: "calendario tablero-centralizadas" }, el("thead", {}, encabezado), el("tbody", {}, ...filasVisibles)))
+      : el("p", { clase: "texto-suave", texto: "No hay OC en esta vista." }));
 }
 
 function celdaCalendario(fila, celda, indice, anio) {
-  const marcas = (celda.entrega_enviada ? "●" : "") + (celda.centralizada_enviada ? "◆" : "");
   const etiqueta = MESES[indice] + " " + anio + ": " + NOMBRE_ESTADO_CAL[celda.estado]
-    + (celda.entrega_enviada ? ", en entrega enviada" : "") + (celda.centralizada_enviada ? ", centralizada enviada" : "")
-    + " — OC " + fila.oc;
+    + (celda.expediente_id ? " (expediente " + celda.expediente_id + ")" : "") + " — OC " + fila.oc;
   const td = el("td", { clase: "celda-tablero cal-celda cal-" + celda.estado, "aria-label": etiqueta, title: etiqueta },
-    el("span", { "aria-hidden": "true", texto: celda.letra + (marcas ? " " + marcas : "") }));
+    el("span", { "aria-hidden": "true", texto: celda.letra }));
   if (celda.estado === "fuera") return td;
   td.tabIndex = 0;
   td.setAttribute("role", "button");
@@ -5127,8 +5134,32 @@ function importeSap(centavos) {
   return (centavos < 0 ? "-" : "") + Math.floor(positivo / 100) + "." + String(positivo % 100).padStart(2, "0");
 }
 
+/** EX como va en las planillas: tres espacios entre los guiones del medio (EX-2025-113999771-   -INSSJP-GESP#INSSJP). */
+function exPlanilla(numero) {
+  return String(numero || "").startsWith("EX-") ? String(numero).replace(/-\s*-/, "-   -") : (numero || "");
+}
+
+/** Datos para cargar la factura en SAP, en el orden de la planilla (igual que la hoja «Factura SAP» del Excel). */
+function tablaDatosSap(oc, razonSocial, sap, factura, centavos, f) {
+  return tablaCopiar([
+    filaCopiar("OC", oc || ""), filaCopiar("BP", "2"), filaCopiar("Vía de pago", "5"),
+    filaCopiar("Proveedor", razonSocial || ""), filaCopiar("N° de proveedor", sap || ""),
+    filaCopiar("Fecha doc.", f.fecha_documento), filaCopiar("N° de factura", factura),
+    filaCopiar("Fecha contab.", f.fecha_contabilizacion), filaCopiar("Importe SAP", importeSap(centavos)),
+    filaCopiar("Txt. datos básicos (" + f.largo_texto + " caracteres)", f.texto),
+    filaCopiar("Asignación", f.asignacion),
+    filaCopiar("Txt. cabecera (al ingresar)", f.txt_cabecera_ingreso),
+    filaCopiar("Txt. cabecera (después, en lugar de los ceros)", f.txt_cabecera),
+    filaCopiar("Tipo doc.", f.clase), filaCopiar("División", "9900"), filaCopiar("EE", exPlanilla(f.expediente))]);
+}
+
+/** «compras / contable» de la factura en SAP. */
+function documentosSap(tramite) {
+  return [tramite.factura_sap_doc, tramite.factura_sap_doc_contable].filter(Boolean).join(" / ");
+}
+
 function tablaFacturaSap(entrega) {
-  const columnas = ["N°", "Proveedor", "Factura", "Importe $", "N° de documento SAP", "Estado", ""];
+  const columnas = ["N°", "Proveedor", "Factura", "Importe $", "Documentos SAP", "Estado", ""];
   const cuerpo = el("tbody", {});
   for (const x of entrega.expedientes) {
     const tramite = x.tramite || {};
@@ -5141,25 +5172,32 @@ function tablaFacturaSap(entrega) {
       el("td", { clase: "izq", texto: x.razon_social || "" }),
       el("td", { clase: "mono sin-corte", texto: x.factura || "—" }),
       el("td", { clase: "numero sin-corte", texto: x.importe_centavos == null ? "—" : formatoPesos(x.importe_centavos) }),
-      el("td", { clase: "mono", texto: tramite.factura_sap_doc || "—" }),
-      el("td", {}, pastillaFacturaSap(tramite),
+      el("td", { clase: "sin-corte" }, tramite.factura_sap_doc || tramite.factura_sap_doc_contable
+        ? el("div", { clase: "docs-sap" },
+          el("span", {}, el("span", { clase: "texto-suave", texto: "Compras " }), el("span", { clase: "mono", texto: tramite.factura_sap_doc || "—" })),
+          el("span", {}, el("span", { clase: "texto-suave", texto: "Contable " }), el("span", { clase: "mono", texto: tramite.factura_sap_doc_contable || "—" })))
+        : "—"),
+      el("td", {}, el("div", { clase: "estado-sap" }, pastillaFacturaSap(tramite),
         tramite.factura_sap_doc ? el("button", { type: "button", clase: "secundario boton-chico",
           texto: tramite.factura_sap_estado === "DEFINITIVA" ? "Volver a preliminar" : "Pasar a definitiva",
           onclick: () => tramitarDesdeEntrega(x, "factura_estado",
-            { estado: tramite.factura_sap_estado === "DEFINITIVA" ? "PRELIMINAR" : "DEFINITIVA" }, "Estado de la factura en SAP guardado.") }) : null),
+            { estado: tramite.factura_sap_estado === "DEFINITIVA" ? "PRELIMINAR" : "DEFINITIVA" }, "Estado de la factura en SAP guardado.") }) : null)),
       el("td", { clase: "sin-corte" },
         el("button", { type: "button", clase: "secundario", texto: abierto ? "Ocultar datos" : "Datos para SAP",
           "aria-expanded": abierto ? "true" : "false", onclick: alternar }),
-        botonLapiz("Cargar el N° de documento SAP del expediente " + x.id, () => { entEstado.editando = editando ? null : x.id; abrirEntrega(entEstado.abierta); }))));
+        botonLapiz("Cargar los N° de documento SAP del expediente " + x.id, () => { entEstado.editando = editando ? null : x.id; abrirEntrega(entEstado.abierta); }))));
     if (editando) {
       const campo = entrada(tramite.factura_sap_doc || "", { id: "fsap-" + x.id, clase: "mono entrada-media", inputmode: "numeric", autocomplete: "off" });
+      const contable = entrada(tramite.factura_sap_doc_contable || "", { id: "fsapc-" + x.id, clase: "mono entrada-media", inputmode: "numeric", autocomplete: "off" });
       cuerpo.append(el("tr", { clase: "fila-edicion" }, el("td", { colspan: String(columnas.length) },
         el("form", { clase: "formulario editor-fila", novalidate: true, onsubmit: (e) => {
           e.preventDefault();
-          tramitarDesdeEntrega(x, "factura_doc", { documento: campo.value.trim() }, "N° de documento guardado: factura preliminar.");
+          tramitarDesdeEntrega(x, "factura_doc", { documento: campo.value.trim(), documento_contable: contable.value.trim() },
+            "N° de documento guardados: factura preliminar.");
         } },
-        campoFormulario("fsap-" + x.id, "N° de documento de la factura en SAP (expediente " + x.id + ")", campo,
+        campoFormulario("fsap-" + x.id, "Doc. compras: N° de documento de la factura en SAP (expediente " + x.id + ")", campo,
           "Al guardarlo, la factura queda «Preliminar»; después se pasa a «Definitiva»."),
+        campoFormulario("fsapc-" + x.id, "Doc. contable", contable, "Se puede cargar después."),
         el("div", { clase: "acciones" }, el("button", { type: "submit", texto: "Guardar" }),
           el("button", { type: "button", clase: "secundario", texto: "Cancelar", onclick: () => { entEstado.editando = null; abrirEntrega(entEstado.abierta); } }))))));
     }
@@ -5168,14 +5206,7 @@ function tablaFacturaSap(entrega) {
       cuerpo.append(el("tr", { clase: "fila-edicion" }, el("td", { colspan: String(columnas.length) },
         f && f.falta_fecha_sii ? avisoFalta(f.falta_fecha_sii) : null, f
         // En el orden de la planilla de carga en SAP (igual que la hoja «Factura SAP» del Excel).
-        ? tablaCopiar([filaCopiar("Proveedor", x.razon_social || ""), filaCopiar("Fecha doc.", f.fecha_documento),
-          filaCopiar("N° de factura", x.factura || ""), filaCopiar("Fecha contab.", f.fecha_contabilizacion),
-          filaCopiar("Importe SAP", importeSap(x.importe_centavos)),
-          filaCopiar("Txt. datos básicos (" + f.largo_texto + " caracteres)", f.texto), filaCopiar("OC", x.oc || ""),
-          filaCopiar("Asignación", f.asignacion),
-          filaCopiar("Txt. cabecera (al ingresar)", f.txt_cabecera_ingreso),
-          filaCopiar("Txt. cabecera (después, en lugar de los ceros)", f.txt_cabecera),
-          filaCopiar("Tipo doc.", f.clase), filaCopiar("EE", f.expediente)])
+        ? tablaDatosSap(x.oc, x.razon_social, x.sap, x.factura || "", x.importe_centavos, f)
         : avisoFalta(x.factura_sap_error || "Faltan datos para la factura en SAP."))));
     }
   }
@@ -5544,9 +5575,9 @@ function iniciarCentralizadas() {
 // --- Centralizadas: tabla OC × período con CV, nota, fecha de envío y checklist ----------
 
 const ESTADOS_TABLERO = {
-  validado: ["V", "Validado", "exito"], cv_firmado: ["F", "CV firmado", "violeta"], en_curso: ["C", "En curso", "info"],
-  pendiente: ["P", "Pendiente (en plazo)", "aviso"], atrasado: ["A", "Atrasado", "error"], sin_iniciar: ["·", "Todavía no empezó", "neutra"],
-  fuera: ["-", "Fuera de la vigencia", "neutra"],
+  validado: ["V", "Validado (nota enviada)", "exito"], cv_firmado: ["F", "CV firmado, falta la nota", "violeta"],
+  en_curso: ["C", "En curso", "info"], pendiente: ["E", "Sin empezar, en plazo", "aviso"], atrasado: ["R", "Retrasado", "error"],
+  sin_iniciar: ["·", "Mes por venir", "neutra"], fuera: ["-", "No corresponde", "neutra"],
 };
 
 /** Tablero: una fila por OC centralizada y efector, un mes por columna con el estado de su validación. */
