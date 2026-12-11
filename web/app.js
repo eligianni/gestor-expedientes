@@ -773,7 +773,11 @@ async function listarOC() {
   }
   const hoy = hoyIso();
   const limite = new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10);
-  const vista = VISTAS_OC.find(([clave]) => clave === ocEstado.vista) || VISTAS_OC[0];
+  // Al buscar se muestran todas (también las cerradas o consumidas), salvo que se elija otra vista para esa búsqueda;
+  // y si la vista elegida queda vacía pero hay OC que coinciden, también se muestran todas.
+  const elegida = texto && ocEstado.vistaBusqueda !== texto ? "todas" : ocEstado.vista;
+  let vista = VISTAS_OC.find(([clave]) => clave === elegida) || VISTAS_OC[0];
+  if (texto && !ocs.some((oc) => vista[2](oc, hoy, limite))) vista = VISTAS_OC.find(([clave]) => clave === "todas");
   const visibles = ocs.filter((oc) => vista[2](oc, hoy, limite));
   const ambos = estado.efector === "Ambos";
   const filas = visibles.map((oc) => {
@@ -791,7 +795,7 @@ async function listarOC() {
     ["Observaciones", "col-etiquetas"]].filter(Boolean);
   vaciar(lista,
     barraLista(VISTAS_OC.map(([clave, titulo, filtro]) => [clave, titulo, ocs.filter((oc) => filtro(oc, hoy, limite)).length]), vista[0],
-      (clave) => { ocEstado.vista = clave; listarOC(); }, cuentaDe(visibles.length, "OC", "OC"),
+      (clave) => { ocEstado.vista = clave; ocEstado.vistaBusqueda = texto; listarOC(); }, cuentaDe(visibles.length, "OC", "OC"),
       botonesExporte("seguimiento-oc", { efector: ambos ? "" : estado.efector, q: texto }, "del seguimiento de OC"), "Vistas de OC"),
     visibles.length ? tablaLista(encabezados, filas) : el("p", { clase: "texto-suave", texto: "No hay OC en esta vista." }));
 }
