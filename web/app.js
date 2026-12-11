@@ -110,8 +110,24 @@ function avisarProgramaViejo() {
 // Pedidos en modo silencioso en curso (contadores del menú): si fallan, no muestran avisos.
 let pedidosSilenciosos = 0;
 
+// Respuesta cuando no se pudo hablar con el programa (pedidos «crudos» de la sesión).
+const SIN_RESPUESTA = { ok: false, error: { codigo: "red", mensaje: "No se pudo comunicar con el servidor." } };
+
+// Pedidos «crudos» en curso (ingreso y cambio de contraseña): api() devuelve la respuesta entera y no muestra avisos.
+let pedidosCrudos = 0;
+
+async function apiCrudo(metodo, ruta, cuerpo) {
+  pedidosCrudos += 1;
+  try {
+    return await api(metodo, ruta, cuerpo);
+  } finally {
+    pedidosCrudos -= 1;
+  }
+}
+
 async function api(metodo, ruta, cuerpo) {
   const silencioso = pedidosSilenciosos > 0;
+  const crudo = pedidosCrudos > 0;
   const opciones = { method: metodo, headers: {} };
   if (cuerpo instanceof FormData) {
     opciones.body = cuerpo;
@@ -125,9 +141,17 @@ async function api(metodo, ruta, cuerpo) {
     respuesta = await fetch(ruta, opciones);
     datos = await respuesta.json();
   } catch (error) {
+    if (crudo) return SIN_RESPUESTA;
     if (!silencioso) mostrarAviso("No se pudo comunicar con el programa. ¿Sigue abierto?", "error");
     return null;
   }
+  if (crudo) return datos || SIN_RESPUESTA;
+  const codigoError = datos && datos.error && datos.error.codigo;
+  if (respuesta.status === 401 && codigoError === "sin_sesion" && ruta !== "/api/sesion/ingresar" && sesionEstado.modo === "servidor") {
+    mostrarIngreso("Tu sesión terminó (por inactividad o porque se cerró). Ingresá de nuevo.");
+    return null;
+  }
+  if (respuesta.status === 403 && codigoError === "cambiar_clave") { mostrarCambioClave(true); return null; }
   if (silencioso) return datos && datos.ok === true ? datos.datos : null;
   const rutaDesconocida = respuesta.status === 404 && datos && datos.error && /^Ruta no encontrada/.test(datos.error.mensaje || "");
   if (respuesta.headers.get("X-Gestor-Desactualizado") === "1" || rutaDesconocida) avisarProgramaViejo();
@@ -5343,6 +5367,7 @@ async function cargarConfiguracion() {
   const contenedor = document.getElementById("configuracion-contenido");
   estado.recargar = cargarConfiguracion;
   cargando(contenedor);
+  if (sesionEstado.modo === "servidor") { await cargarConfiguracionServidor(contenedor); return; }
   const [local, datos, base] = [await api("GET", "/api/config-local"), await api("GET", "/api/parametros"), await api("GET", "/api/base/estado")];
   if (!local || !datos || !base) { vaciar(contenedor); return; }
   confEstado.parametros = datos.parametros;
@@ -6569,7 +6594,13 @@ async function buscarGlobal(evento) {
   mostrarPantalla("pantalla-proveedores", true);
 }
 
-document.addEventListener("DOMContentLoaded", () => {
+document.addEventListener("DOMContentLoaded", arrancar);
+
+let appIniciada = false;
+
+function iniciarApp() {
+  if (appIniciada) { if (estado.recargar) estado.recargar(); return; }
+  appIniciada = true;
   iniciarEfector();
   iniciarImportar();
   iniciarExpedientes();
@@ -6582,7 +6613,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   actualizarContadores();
   setInterval(actualizarContadores, 5 * 60 * 1000);
-});
+}
 
 // --- Servicios CASPH: autorizaciones de AySA y Edenor (dentro de Expedientes) ---------------
 
@@ -6626,4 +6657,300 @@ async function generarServicioCasph(evento, destino) {
   if (!datos) { vaciar(destino); return; }
   const nombre = empresa === "AYSA" ? "AySA" : "Edenor";
   vaciar(destino, bloqueTexto("Autorización de pago " + nombre, datos.parrafos.join("\n"), true));
+}
+
+// --- Modo servidor: ingreso, contraseña y usuarios ------------------------------------------------------------
+// Con el programa instalado en el servidor, cada persona entra con su usuario. En la PC (modo local) no se ve nada de esto.
+
+const sesionEstado = { modo: "local", usuario: null, roles: {} };
+
+function esAdministradora() {
+  return sesionEstado.modo === "local" || (sesionEstado.usuario && sesionEstado.usuario.rol === "ADMIN");
+}
+
+async function arrancar() {
+  const sesion = await apiSilenciosa("/api/sesion");
+  if (sesion) Object.assign(sesionEstado, { modo: sesion.modo, usuario: sesion.usuario, roles: sesion.roles || {}, minutos: sesion.minutos_inactividad });
+  if (sesionEstado.modo === "servidor") {
+    if (!sesionEstado.usuario) { mostrarIngreso(); return; }
+    if (sesionEstado.usuario.debe_cambiar_clave) { mostrarCambioClave(true); return; }
+    pintarUsuario();
+  }
+  iniciarApp();
+}
+
+/** Pantalla completa (ingreso o cambio de contraseña) que tapa el programa hasta terminar. */
+function pantallaDeSesion(...hijos) {
+  let capa = document.getElementById("capa-sesion");
+  if (!capa) {
+    capa = el("div", { id: "capa-sesion", clase: "capa-sesion" });
+    document.body.append(capa);
+  }
+  document.body.classList.add("sin-sesion");
+  vaciar(capa, el("div", { clase: "panel tarjeta-sesion", role: "dialog", "aria-modal": "true", "aria-labelledby": "titulo-sesion" },
+    el("div", { clase: "sesion-marca" }, el("span", { clase: "menu-logo", "aria-hidden": "true" }), "Gestor de expedientes"),
+    ...hijos));
+  const primero = capa.querySelector("input");
+  if (primero) primero.focus();
+}
+
+function cerrarPantallaDeSesion() {
+  const capa = document.getElementById("capa-sesion");
+  if (capa) capa.remove();
+  document.body.classList.remove("sin-sesion");
+}
+
+function mensajeSesion(id) {
+  return el("p", { id, clase: "sesion-error", role: "alert", hidden: true });
+}
+
+function mostrarMensajeSesion(id, texto) {
+  const nodo = document.getElementById(id);
+  if (!nodo) return;
+  nodo.textContent = texto;
+  nodo.hidden = !texto;
+}
+
+function mostrarIngreso(motivo) {
+  sesionEstado.usuario = null;
+  const formulario = el("form", { clase: "formulario", novalidate: true, onsubmit: ingresar },
+    el("h1", { id: "titulo-sesion", texto: "Ingresar" }),
+    motivo ? el("p", { clase: "texto-suave", texto: motivo }) : null,
+    campoFormulario("ingreso-usuario", "Usuario", entrada("", { autocomplete: "username", autocapitalize: "none", spellcheck: "false" })),
+    campoFormulario("ingreso-clave", "Contraseña", entrada("", { type: "password", autocomplete: "current-password" })),
+    mensajeSesion("ingreso-error"),
+    el("div", { clase: "acciones" }, el("button", { type: "submit", texto: "Ingresar" })),
+    el("p", { clase: "texto-suave nota-sesion", texto: "Si te olvidaste la contraseña o quedaste bloqueada, pedile a una administradora "
+      + "que te la blanquee. Por seguridad, la sesión se cierra sola tras " + (sesionEstado.minutos || 30) + " minutos sin uso." }));
+  pantallaDeSesion(formulario);
+}
+
+async function ingresar(evento) {
+  evento.preventDefault();
+  const usuario = document.getElementById("ingreso-usuario").value.trim();
+  const clave = document.getElementById("ingreso-clave").value;
+  if (!usuario || !clave) { mostrarMensajeSesion("ingreso-error", "Escribí tu usuario y tu contraseña."); return; }
+  const boton = evento.target.querySelector("button[type=submit]");
+  boton.disabled = true;
+  const datos = await apiCrudo("POST", "/api/sesion/ingresar", { usuario, clave });
+  boton.disabled = false;
+  if (!datos.ok) {
+    document.getElementById("ingreso-clave").value = "";
+    mostrarMensajeSesion("ingreso-error", (datos && datos.error && datos.error.mensaje) || "No se pudo comunicar con el servidor.");
+    return;
+  }
+  sesionEstado.usuario = datos.datos.usuario;
+  if (sesionEstado.usuario.debe_cambiar_clave) { mostrarCambioClave(true); return; }
+  entrarAlPrograma();
+}
+
+function entrarAlPrograma() {
+  cerrarPantallaDeSesion();
+  limpiarAvisos();
+  pintarUsuario();
+  iniciarApp();
+}
+
+/** Cambio de contraseña: obligatorio con la provisoria; si no, se puede cancelar. */
+function mostrarCambioClave(obligatorio) {
+  const formulario = el("form", { clase: "formulario", novalidate: true, onsubmit: (e) => cambiarClave(e, obligatorio) },
+    el("h1", { id: "titulo-sesion", texto: "Cambiar la contraseña" }),
+    obligatorio ? el("p", { clase: "texto-suave", texto: "Tu contraseña es provisoria: elegí una nueva para seguir." }) : null,
+    campoFormulario("clave-actual", obligatorio ? "Contraseña provisoria" : "Contraseña actual",
+      entrada("", { type: "password", autocomplete: "current-password" })),
+    campoFormulario("clave-nueva", "Contraseña nueva", entrada("", { type: "password", autocomplete: "new-password" }),
+      "Al menos 12 caracteres. Conviene una frase de varias palabras; no uses la misma que en otro lado."),
+    campoFormulario("clave-repetida", "Repetila", entrada("", { type: "password", autocomplete: "new-password" })),
+    mensajeSesion("clave-error"),
+    el("div", { clase: "acciones" },
+      el("button", { type: "submit", texto: "Guardar contraseña" }),
+      obligatorio
+        ? el("button", { type: "button", clase: "secundario", texto: "Salir", onclick: salir })
+        : el("button", { type: "button", clase: "secundario", texto: "Cancelar", onclick: cerrarPantallaDeSesion })));
+  pantallaDeSesion(formulario);
+}
+
+async function cambiarClave(evento, obligatorio) {
+  evento.preventDefault();
+  const actual = document.getElementById("clave-actual").value;
+  const nueva = document.getElementById("clave-nueva").value;
+  if (nueva !== document.getElementById("clave-repetida").value) {
+    mostrarMensajeSesion("clave-error", "La contraseña nueva y la repetida no coinciden.");
+    return;
+  }
+  const datos = await apiCrudo("POST", "/api/sesion/clave", { actual, nueva });
+  if (!datos.ok) {
+    if (datos && datos.error && datos.error.codigo === "sin_sesion") { mostrarIngreso(datos.error.mensaje); return; }
+    mostrarMensajeSesion("clave-error", (datos && datos.error && datos.error.mensaje) || "No se pudo comunicar con el servidor.");
+    return;
+  }
+  sesionEstado.usuario = datos.datos.usuario;
+  entrarAlPrograma();
+  mostrarAviso("Contraseña cambiada." + (obligatorio ? "" : " Se cerraron tus otras sesiones abiertas."), "exito");
+}
+
+async function salir() {
+  await apiCrudo("POST", "/api/sesion/salir", {});
+  location.reload();
+}
+
+/** Quién está usando el programa, al pie del menú, con «Cambiar contraseña» y «Salir». */
+function pintarUsuario() {
+  const usuario = sesionEstado.usuario;
+  if (!usuario) return;
+  document.body.classList.toggle("rol-consulta", usuario.rol === "CONSULTA");
+  const menu = document.querySelector("nav.menu");
+  let caja = document.getElementById("menu-usuario");
+  if (!caja) { caja = el("div", { id: "menu-usuario", clase: "menu-usuario" }); menu.append(caja); }
+  vaciar(caja,
+    el("p", { clase: "menu-usuario-nombre", texto: usuario.nombre }),
+    el("p", { clase: "menu-usuario-rol", texto: usuario.nombre_usuario + " · " + usuario.rol_nombre }),
+    el("div", { clase: "menu-usuario-acciones" },
+      el("button", { type: "button", clase: "secundario", texto: "Contraseña", title: "Cambiar la contraseña", onclick: () => mostrarCambioClave(false) }),
+      el("button", { type: "button", clase: "secundario", texto: "Salir", title: "Cerrar la sesión", onclick: salir })));
+  if (usuario.rol === "CONSULTA" && !document.getElementById("aviso-consulta")) {
+    document.querySelector(".barra-arriba").append(el("span", { id: "aviso-consulta", clase: "pastilla pastilla-neutra",
+      texto: "Solo consulta: podés ver y exportar, no cambiar datos" }));
+  }
+}
+
+// --- Configuración en el servidor ------------------------------------------------------------------------------
+
+async function cargarConfiguracionServidor(contenedor) {
+  const base = await api("GET", "/api/base/estado");
+  if (!base) { vaciar(contenedor); return; }
+  const copia = el("div", { clase: "panel" },
+    el("h2", { clase: "titulo-chico", texto: "Copias de seguridad" }),
+    el("p", { id: "conf-ultimo-backup", texto: base.ultimo_backup ? "Última copia: " + base.ultimo_backup : "Todavía no hay copias de seguridad." }),
+    el("p", { id: "conf-backup-diario", clase: "texto-suave", texto: base.ultimo_backup_diario
+      ? "Copia diaria (en el servidor, carpeta «diarios»): " + base.ultimo_backup_diario : "Todavía no hay copia diaria." }),
+    sesionEstado.usuario.rol === "CONSULTA" ? null
+      : el("div", { clase: "acciones" }, el("button", { type: "button", texto: "Copia de seguridad ahora", onclick: copiaManual })));
+  if (!esAdministradora()) {
+    vaciar(contenedor, copia, el("div", { clase: "panel" },
+      el("p", { clase: "texto-suave", texto: "Los usuarios, el correo y los parámetros compartidos los maneja una administradora." })));
+    return;
+  }
+  const datos = await api("GET", "/api/parametros");
+  if (!datos) { vaciar(contenedor, copia); return; }
+  confEstado.parametros = datos.parametros;
+  confEstado.versiones = datos.versiones;
+  const parametros = el("form", { clase: "panel formulario", novalidate: true, onsubmit: guardarParametros },
+    el("h2", { clase: "titulo-chico", texto: "Parámetros compartidos" }),
+    ...CAMPOS_PARAMETROS.map((campo) => campoFormulario(campo.id, campo.etiqueta,
+      entrada(valorParaCampo(campo, leerRuta(datos.parametros[campo.clave], campo.ruta)),
+        Object.assign({ autocomplete: "off" }, campo.tipo === "entero" ? { inputmode: "numeric", clase: "entrada-corta" } : {})),
+      campo.ayuda)),
+    el("div", { clase: "acciones" }, el("button", { type: "submit", texto: "Guardar parámetros" })));
+  const usuarios = el("div", { clase: "panel", id: "conf-usuarios" }, el("p", { texto: "Cargando usuarios…" }));
+  const accesos = el("details", { clase: "panel", id: "conf-accesos", ontoggle: (e) => { if (e.target.open) cargarAccesos(); } },
+    el("summary", { texto: "Ingresos recientes (quién entró, desde qué PC, intentos fallidos)" }),
+    el("div", { id: "conf-accesos-tabla" }));
+  vaciar(contenedor, usuarios, copia, accesos, panelCorreo(), panelAreas(datos.parametros, datos.versiones), parametros);
+  pintarEstadoCorreo();
+  cargarUsuarios();
+}
+
+async function cargarUsuarios() {
+  const contenedor = document.getElementById("conf-usuarios");
+  if (!contenedor) return;
+  const datos = await api("GET", "/api/usuarios");
+  if (!datos) return;
+  const opcionesRol = Object.entries(datos.roles);
+  const filas = datos.usuarios.map((u) => {
+    const rol = selector(u.rol, opcionesRol);
+    rol.setAttribute("aria-label", "Rol de " + u.nombre_usuario);
+    rol.disabled = !u.activo;
+    const estadoUsuario = !u.activo ? ["De baja", "neutra"] : u.bloqueado ? ["Bloqueado", "error"]
+      : u.debe_cambiar_clave ? ["Clave provisoria", "aviso"] : ["Activo", "exito"];
+    return el("tr", {},
+      el("td", { clase: "izq" }, el("strong", { texto: u.nombre_usuario })),
+      el("td", { clase: "izq", texto: u.nombre }),
+      el("td", {}, rol),
+      el("td", {}, el("span", { clase: "pastilla pastilla-" + estadoUsuario[1], texto: estadoUsuario[0] })),
+      el("td", { texto: u.ultimo_ingreso ? formatoFechaHora(u.ultimo_ingreso) : "Nunca" }),
+      el("td", {}, el("div", { clase: "acciones acciones-fila" },
+        u.activo ? el("button", { type: "button", clase: "secundario", texto: "Guardar rol",
+          onclick: () => editarUsuario(u, { rol: rol.value }, "Rol guardado.") }) : null,
+        u.activo ? el("button", { type: "button", clase: "secundario", texto: "Blanquear contraseña",
+          onclick: () => blanquearClave(u) }) : null,
+        u.bloqueado ? el("button", { type: "button", clase: "secundario", texto: "Desbloquear", onclick: () => desbloquearUsuario(u) }) : null,
+        el("button", { type: "button", clase: "secundario", texto: u.activo ? "Dar de baja" : "Reactivar",
+          onclick: () => editarUsuario(u, { activo: !u.activo }, u.activo ? "Usuario dado de baja." : "Usuario reactivado.",
+            u.activo ? "¿Dar de baja a " + u.nombre + "? No va a poder ingresar (su historial se conserva)." : null) }))));
+  });
+  const nuevo = el("form", { clase: "formulario filtros", novalidate: true, onsubmit: crearUsuario },
+    campoFormulario("usuario-nuevo", "Usuario", entrada("", { autocomplete: "off", autocapitalize: "none", placeholder: "nombre.apellido" })),
+    campoFormulario("usuario-nombre", "Nombre y apellido", entrada("", { autocomplete: "off" })),
+    campoFormulario("usuario-rol", "Rol", selector("CONTABLE", opcionesRol)),
+    el("div", { clase: "acciones" }, el("button", { type: "submit", texto: "Agregar usuario" })));
+  vaciar(contenedor,
+    el("h2", { clase: "titulo-chico", texto: "Usuarios" }),
+    el("p", { clase: "texto-suave", texto: "Administradora: todo, también usuarios y configuración. Contable: trabaja con expedientes, "
+      + "OC, entregas e importaciones. Solo consulta: ve y exporta, no cambia nada. Los usuarios no se borran: se dan de baja." }),
+    el("div", { id: "usuario-clave-temporal" }),
+    el("div", { clase: "tabla-desplazable" }, el("table", {},
+      el("thead", {}, el("tr", {}, ...["Usuario", "Nombre", "Rol", "Estado", "Último ingreso", "Acciones"].map((t) =>
+        el("th", { scope: "col", clase: claseColumna(t), texto: t })))),
+      el("tbody", {}, ...filas))),
+    el("h3", { clase: "titulo-chico", texto: "Agregar un usuario" }),
+    nuevo);
+}
+
+/** La contraseña provisoria se muestra una sola vez: la administradora se la pasa a la persona en mano (no por mail). */
+function mostrarClaveTemporal(usuario) {
+  vaciar(document.getElementById("usuario-clave-temporal"), el("div", { clase: "mensaje mensaje-exito mensaje-columna", role: "status" },
+    el("p", { texto: "Contraseña provisoria de " + usuario.nombre_usuario + " (se muestra una sola vez; dásela en persona, "
+      + "no por mail ni chat; al ingresar le va a pedir que la cambie):" }),
+    el("code", { clase: "clave-temporal", texto: usuario.clave_temporal })));
+}
+
+async function crearUsuario(evento) {
+  evento.preventDefault();
+  limpiarAvisos();
+  const datos = await api("POST", "/api/usuarios", {
+    nombre_usuario: document.getElementById("usuario-nuevo").value.trim(),
+    nombre: document.getElementById("usuario-nombre").value.trim(),
+    rol: document.getElementById("usuario-rol").value,
+  });
+  if (!datos) return;
+  await cargarUsuarios();
+  mostrarClaveTemporal(datos);
+}
+
+async function editarUsuario(usuario, cambios, mensaje, confirmacion) {
+  if (confirmacion && !window.confirm(confirmacion)) return;
+  limpiarAvisos();
+  const datos = await api("PUT", "/api/usuarios/" + usuario.id, Object.assign({ version: usuario.version }, cambios));
+  if (!datos) return;
+  await cargarUsuarios();
+  mostrarAviso(mensaje, "exito");
+}
+
+async function blanquearClave(usuario) {
+  if (!window.confirm("¿Blanquear la contraseña de " + usuario.nombre + "? Se le cierra la sesión y va a tener que entrar con una provisoria.")) return;
+  limpiarAvisos();
+  const datos = await api("POST", "/api/usuarios/" + usuario.id + "/blanquear", { version: usuario.version });
+  if (!datos) return;
+  await cargarUsuarios();
+  mostrarClaveTemporal(datos);
+}
+
+async function desbloquearUsuario(usuario) {
+  limpiarAvisos();
+  if (!await api("POST", "/api/usuarios/" + usuario.id + "/desbloquear", {})) return;
+  await cargarUsuarios();
+  mostrarAviso("Usuario desbloqueado.", "exito");
+}
+
+const RESULTADOS_ACCESO = { INGRESO: "Ingresó", FALLIDO: "Intento fallido", BLOQUEADO: "Rechazado (bloqueado)", SALIDA: "Salió",
+  DESBLOQUEO: "Desbloqueado", CAMBIO_CLAVE: "Cambió la contraseña" };
+
+async function cargarAccesos() {
+  const destino = document.getElementById("conf-accesos-tabla");
+  cargando(destino);
+  const datos = await api("GET", "/api/accesos");
+  if (!datos) { vaciar(destino); return; }
+  vaciar(destino, tabla(["Fecha", "Usuario", "PC (IP)", "Resultado", "Detalle"], datos.accesos.map((a) =>
+    [formatoFechaHora(a.fecha), a.nombre_usuario, a.ip, RESULTADOS_ACCESO[a.resultado] || a.resultado, a.detalle])));
 }

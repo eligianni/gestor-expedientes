@@ -2,7 +2,6 @@
 
 Las columnas se buscan por NOMBRE normalizado (util.clave_encabezado), nunca por posición.
 """
-import getpass
 import json
 import re
 from datetime import date, timedelta
@@ -580,7 +579,7 @@ def importar(con, origen, efector, parametros, archivo=""):
                 if tabla == "oc":
                     cambios = dict(cambios, ultima_importacion=ahora)
                 db.actualizar_con_version(con, tabla, clave, version, cambios)
-        usuario = getpass.getuser()
+        usuario = db.usuario_actual()
         cursor = con.execute(
             "INSERT INTO importacion (fecha, archivo, efector, usuario, informe) VALUES (?, ?, ?, ?, ?)",
             (ahora, archivo, efector, usuario, json.dumps(informe, ensure_ascii=False, sort_keys=True)),

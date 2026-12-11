@@ -3,7 +3,6 @@
 Toda escritura va dentro de `db.transaccion`, con control de versión y evento de auditoría.
 """
 import copy
-import getpass
 import json
 import re
 from datetime import datetime, timedelta
@@ -723,7 +722,7 @@ def registrar_adjuntos_correo(con, filas):
                 "message_id": f["message_id"], "asunto": f["asunto"][:300], "remitente": f["remitente"][:200],
                 "fecha_mail": f["fecha_mail"], "archivo": f["archivo"][:200], "ruta": f["ruta"], "sha256": f["sha256"],
                 "numero_oc": f["numero_oc"], "estado": f["estado"], "detalle": f["detalle"][:500],
-                "usuario": getpass.getuser(), "creado": db.ahora_utc()})
+                "usuario": db.usuario_actual(), "creado": db.ahora_utc()})
             if f["estado"] == "NUEVO":
                 nuevos += 1
     return nuevos
@@ -1225,7 +1224,7 @@ def numero_factura_normalizado(numero):
 
 
 def _entrada_historial(accion, estado):
-    return {"fecha": db.ahora_utc(), "usuario": getpass.getuser(), "accion": accion, "estado": estado}
+    return {"fecha": db.ahora_utc(), "usuario": db.usuario_actual(), "accion": accion, "estado": estado}
 
 
 def _leer_expediente(con, id_expediente):
@@ -1323,7 +1322,7 @@ def crear_expediente(con, datos):
         "factura": numero_factura_normalizado((contenido.get("factura") or {}).get("numero")),
         "creado": ahora,
         "actualizado": ahora,
-        "usuario": getpass.getuser(),
+        "usuario": db.usuario_actual(),
     }
     for campo in CAMPOS_EDITABLES_EXPEDIENTE:
         if campo in datos:
@@ -2009,7 +2008,7 @@ def guardar_nota(con, id_expediente, version, codigo, referencia, texto):
         ]
         notas.append({
             "codigo": codigo, "referencia": referencia, "texto": texto.strip(),
-            "usuario": getpass.getuser(), "fecha": db.ahora_utc(),
+            "usuario": db.usuario_actual(), "fecha": db.ahora_utc(),
         })
         contenido["notas_aclaratorias"] = notas
         contenido["historial"].append(_entrada_historial("NOTA_ACLARATORIA", actual["estado"]))
@@ -2722,19 +2721,39 @@ def guardar_carpeta(con, id_expediente, version, carpeta):
     return obtener_expediente(con, id_expediente)
 
 
-def carpeta_para_abrir(con, id_expediente):
-    """Ruta guardada del expediente, si existe como carpeta en esta PC (si no, avisa por qué no se puede abrir)."""
+def dentro_de_permitidas(ruta, permitidas):
+    """En el modo servidor solo se leen carpetas dentro de las permitidas (`carpetas_permitidas` de servidor.json):
+    así nadie puede pedirle al servidor que liste o lea otras carpetas del disco."""
+    try:
+        real = Path(ruta).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return False
+    for raiz in permitidas or ():
+        try:
+            real.relative_to(Path(raiz).resolve())
+            return True
+        except (OSError, RuntimeError, ValueError):
+            continue
+    return False
+
+
+def carpeta_para_abrir(con, id_expediente, permitidas=None):
+    """Ruta guardada del expediente, si existe como carpeta en esta PC (si no, avisa por qué no se puede abrir).
+    Con `permitidas` (modo servidor) tiene que estar dentro de alguna de esas carpetas."""
     ruta = (obtener_expediente(con, id_expediente)["datos"].get("carpeta") or "").strip()
     if not ruta:
         raise ErrorNegocio("El expediente no tiene cargada la carpeta de la documentación.")
+    if permitidas is not None and not dentro_de_permitidas(ruta, permitidas):
+        raise ErrorNegocio("En el servidor solo se leen las carpetas habilitadas por la administradora (%s); %s no está "
+                           "entre ellas." % (", ".join(permitidas) or "ninguna todavía", ruta))
     if not Path(ruta).is_dir():
         raise ErrorNegocio("La carpeta %s no existe en esta PC (o no hay acceso a ella)." % ruta)
     return ruta
 
 
-def pdfs_de_carpeta(con, id_expediente):
+def pdfs_de_carpeta(con, id_expediente, permitidas=None):
     """PDF de la carpeta del expediente (y de sus subcarpetas directas), como rutas relativas, los más nuevos primero."""
-    raiz = Path(carpeta_para_abrir(con, id_expediente))
+    raiz = Path(carpeta_para_abrir(con, id_expediente, permitidas))
     encontrados = []
     for patron in ("*.pdf", "*/*.pdf"):
         for archivo in raiz.glob(patron):
@@ -2748,11 +2767,11 @@ def pdfs_de_carpeta(con, id_expediente):
     return [nombre for _, nombre in sorted(encontrados, key=lambda x: (-x[0], x[1]))]
 
 
-def pdf_de_carpeta(con, id_expediente, nombre):
+def pdf_de_carpeta(con, id_expediente, nombre, permitidas=None):
     """Contenido de un PDF de la carpeta del expediente; solo uno de los que lista `pdfs_de_carpeta`."""
-    if nombre not in pdfs_de_carpeta(con, id_expediente):
+    if nombre not in pdfs_de_carpeta(con, id_expediente, permitidas):
         raise ErrorNegocio("El archivo %s no está en la carpeta del expediente." % nombre)
-    return (Path(carpeta_para_abrir(con, id_expediente)) / nombre).read_bytes()
+    return (Path(carpeta_para_abrir(con, id_expediente, permitidas)) / nombre).read_bytes()
 
 
 def guardar_consumo_manual(con, id_expediente, version, cantidades):
@@ -4058,7 +4077,7 @@ def crear_comunicacion(con, datos):
             raise ErrorValidacion("No existe el proveedor SAP %s." % sap)
         nuevo = db.insertar(con, "comunicacion", dict(
             campos, expediente_id=expediente_id, sap=sap, estado="PENDIENTE" if campos["requiere_respuesta"] else "REGISTRADA",
-            usuario=getpass.getuser(), creado=db.ahora_utc()))
+            usuario=db.usuario_actual(), creado=db.ahora_utc()))
     return _con_nombres(con, _leer_comunicacion(con, nuevo))
 
 
@@ -4137,7 +4156,7 @@ def agregar_actualizacion(con, id_comunicacion, version, datos):
             db.actualizar_con_version(con, "comunicacion", {"id": actual["id"]}, version, cambios)
         elif actual["version"] != version:
             raise db.ConflictoVersion()
-        db.insertar(con, "comunicacion_actualizacion", dict(campos, comunicacion_id=actual["id"], usuario=getpass.getuser(),
+        db.insertar(con, "comunicacion_actualizacion", dict(campos, comunicacion_id=actual["id"], usuario=db.usuario_actual(),
                                                            creado=db.ahora_utc()))
     return _con_nombres(con, _leer_comunicacion(con, id_comunicacion))
 
@@ -4299,7 +4318,7 @@ def crear_anotacion(con, expediente_id, datos):
         expediente = _leer_expediente(con, expediente_id)
         nuevo = db.insertar(con, "anotacion", {
             "expediente_id": expediente["id"], "texto": texto, "importante": 1 if datos.get("importante") else 0,
-            "estado": "ABIERTA", "usuario": getpass.getuser(), "creado": db.ahora_utc()})
+            "estado": "ABIERTA", "usuario": db.usuario_actual(), "creado": db.ahora_utc()})
     return _leer_anotacion(con, nuevo)
 
 

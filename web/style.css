@@ -908,3 +908,28 @@ section.con-ficha #oc-filtros { display: none; }
 /* Factura (SAP) de la entrega: documento de compras y contable, uno debajo del otro. */
 .docs-sap { display: flex; flex-direction: column; gap: 2px; text-align: left; }
 .estado-sap { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+
+/* --- Modo servidor: ingreso, usuario del menú y usuarios --- */
+body.sin-sesion .marco, body.sin-sesion .saltar { display: none; }
+.capa-sesion { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px 16px; background: var(--fondo); }
+.tarjeta-sesion { width: min(420px, 100%); padding: 28px 32px; }
+.tarjeta-sesion h1 { font-size: 22px; margin: 16px 0 8px; }
+.tarjeta-sesion .campo { max-width: none; }
+.tarjeta-sesion input { width: 100%; }
+.sesion-marca { display: flex; align-items: center; gap: 10px; font-weight: 650; color: var(--texto-suave); }
+.sesion-error { margin: 4px 0 0; color: var(--error); font-weight: 500; }
+.nota-sesion { margin-top: 16px; font-size: 13px; }
+.menu-usuario { margin-top: 24px; padding: 12px 8px 0; border-top: 1px solid var(--borde); }
+.menu-usuario p { margin: 0; }
+.menu-usuario-nombre { font-weight: 600; }
+.menu-usuario-rol { font-size: 12.5px; color: var(--texto-suave); }
+.menu-usuario-acciones { display: flex; gap: 8px; margin-top: 8px; }
+.menu-usuario-acciones button { flex: 1 1 0; padding-left: 8px; padding-right: 8px; }
+.barra-arriba #aviso-consulta { margin-left: auto; }
+.acciones-fila { justify-content: center; flex-wrap: wrap; gap: 6px; margin: 0; }
+.clave-temporal { font-family: Consolas, monospace; font-size: 18px; letter-spacing: 1px; padding: 4px 10px; background: var(--superficie);
+  border: 1px solid var(--borde-fuerte); border-radius: 7px; user-select: all; }
+#usuario-clave-temporal .mensaje p { flex: none; }
+/* «Solo consulta»: sin las acciones principales de las cabeceras ni Importar (el servidor igual las rechaza). */
+body.rol-consulta .cabecera-pantalla button:not(.secundario),
+body.rol-consulta .menu button[data-pantalla="pantalla-importar"] { display: none; }
