@@ -69,3 +69,48 @@ def guardar_correo(cfg, datos):
     with open(ruta_correo(cfg), "w", encoding="utf-8") as archivo:
         json.dump(datos, archivo, ensure_ascii=False, indent=2)
         archivo.write("\n")
+
+
+# --- Modo servidor -----------------------------------------------------------------------------------------
+
+REDES_PRIVADAS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8"]
+
+SERVIDOR_POR_DEFECTO = {
+    "host": "0.0.0.0",
+    "puerto": 8443,
+    "certificado": "certificado/servidor.crt",
+    "clave_privada": "certificado/servidor.key",
+    "redes_permitidas": REDES_PRIVADAS,
+    "carpetas_permitidas": [],
+    "carpeta_registros": "datos/registros",
+    "registros_a_conservar_dias": 365,
+}
+
+
+def ruta_servidor(cfg):
+    """servidor.json al lado del config.json: si existe (con "modo": "servidor"), el programa corre como servidor
+    para toda la red, con usuarios y HTTPS. Va aparte de config.json (que se versiona) y no se sube a git."""
+    return Path(cfg["_dir"]) / "servidor.json" if cfg.get("_dir") else ruta_config().parent / "servidor.json"
+
+
+def cargar_servidor(cfg):
+    """Configuración del modo servidor, o None si esta instalación corre en modo local (una PC)."""
+    ruta = ruta_servidor(cfg)
+    if not ruta.is_file():
+        return None
+    try:
+        with open(ruta, encoding="utf-8") as archivo:
+            datos = json.load(archivo)
+    except (OSError, ValueError) as error:
+        raise ConfigError("No se pudo leer %s: %s" % (ruta, error)) from None
+    if not isinstance(datos, dict) or datos.get("modo") != "servidor":
+        return None
+    conf = dict(SERVIDOR_POR_DEFECTO, **datos)
+    conf["_ruta"] = str(ruta)
+    return conf
+
+
+def ruta_de(cfg, valor):
+    """Ruta de un valor de configuración: si es relativa, desde la carpeta del config.json."""
+    valor = Path(valor)
+    return valor if valor.is_absolute() else Path(cfg["_dir"]) / valor

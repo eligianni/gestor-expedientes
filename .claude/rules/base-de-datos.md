@@ -13,7 +13,9 @@ paths:
 - `gestor/db.py` es el UNICO lugar que llama a `sqlite3.connect`, y siempre con keywords:
   `sqlite3.connect(database=str(ruta), timeout=10, isolation_level=None)`. Nunca `autocommit=` (3.12+).
 - Al abrir: `PRAGMA journal_mode=DELETE`, `PRAGMA busy_timeout=10000`, `PRAGMA foreign_keys=ON`.
-  Nunca WAL: la base vive en una unidad de red (Z:) y WAL no funciona sobre SMB.
+  Nunca WAL: la base vive en una unidad de red (Z:) y WAL no funciona sobre SMB. En el modo servidor la base está en el
+  disco del servidor y la abre un solo proceso, pero se mantiene DELETE (las copias y el modo local siguen iguales).
+- El autor de un cambio sale de `db.usuario_actual()` (usuario que inició sesión en el servidor), nunca de `getpass`.
 - Toda escritura va dentro de `with db.transaccion(con):` (`BEGIN IMMEDIATE` ... `COMMIT`). Transacciones cortas:
   nada de I/O de red ni lectura de archivos dentro.
 - Toda mutacion escribe una fila en `evento` en la MISMA transaccion (`db.registrar_evento`).

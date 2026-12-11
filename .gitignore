@@ -17,3 +17,9 @@ __pycache__/
 
 # Correo de cada PC (contraseña de aplicación de Gmail): nunca se versiona
 correo.json
+
+# Modo servidor de esta instalación (y su certificado y clave privada): nunca se versionan
+servidor.json
+certificado/
+*.key
+*.pem

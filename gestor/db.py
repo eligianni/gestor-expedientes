@@ -7,6 +7,7 @@ import json
 import re
 import socket
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -258,6 +259,29 @@ CREATE TABLE IF NOT EXISTS correo_adjunto (
   version INTEGER NOT NULL DEFAULT 1
 );
 
+CREATE TABLE IF NOT EXISTS usuario (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  nombre_usuario TEXT NOT NULL UNIQUE,
+  nombre TEXT NOT NULL,
+  rol TEXT NOT NULL CHECK (rol IN ('ADMIN', 'CONTABLE', 'CONSULTA')),
+  clave_hash TEXT NOT NULL,
+  activo INTEGER NOT NULL DEFAULT 1 CHECK (activo IN (0, 1)),
+  debe_cambiar_clave INTEGER NOT NULL DEFAULT 1 CHECK (debe_cambiar_clave IN (0, 1)),
+  creado TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS acceso (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  fecha TEXT NOT NULL,
+  nombre_usuario TEXT NOT NULL,
+  ip TEXT NOT NULL DEFAULT '',
+  resultado TEXT NOT NULL CHECK (resultado IN ('INGRESO', 'FALLIDO', 'BLOQUEADO', 'SALIDA', 'DESBLOQUEO', 'CAMBIO_CLAVE')),
+  detalle TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS ix_acceso_usuario ON acceso (nombre_usuario, resultado, fecha);
+CREATE INDEX IF NOT EXISTS ix_acceso_ip ON acceso (ip, resultado, fecha);
 CREATE INDEX IF NOT EXISTS ix_correo_adjunto_sha ON correo_adjunto (sha256);
 CREATE INDEX IF NOT EXISTS ix_correo_adjunto_estado ON correo_adjunto (estado);
 CREATE INDEX IF NOT EXISTS ix_anotacion_expediente ON anotacion (expediente_id, estado);
@@ -266,7 +290,8 @@ CREATE INDEX IF NOT EXISTS ix_comunicacion_expediente ON comunicacion (expedient
 CREATE INDEX IF NOT EXISTS ix_comunicacion_estado ON comunicacion (estado, fecha);
 CREATE INDEX IF NOT EXISTS ix_contacto_sap ON contacto (sap);
 """
-TABLAS_SEGUIMIENTO = ("comunicacion", "contacto", "comunicacion_actualizacion", "anotacion", "oc_area", "correo_adjunto")
+TABLAS_SEGUIMIENTO = ("comunicacion", "contacto", "comunicacion_actualizacion", "anotacion", "oc_area", "correo_adjunto",
+                      "usuario")
 
 # Lista blanca de nombres dinámicos: se llena al inicializar con PRAGMA table_info.
 COLUMNAS = {}
@@ -407,14 +432,39 @@ def leer_fila(con, tabla, clave):
 
 # --- Auditoría y escritura -------------------------------------------------
 
+# Quién hace el pedido en curso (modo servidor): lo fija server.py al empezar cada pedido, en el hilo que lo atiende.
+_PEDIDO = threading.local()
+
+
+def fijar_autor(usuario=None, pc=None):
+    """Usuario y PC (IP) del pedido que atiende este hilo; None vuelve a los de esta PC (modo local)."""
+    _PEDIDO.usuario = usuario
+    _PEDIDO.pc = pc
+
+
+def usuario_actual():
+    """Usuario que firma los cambios: el que inició sesión (modo servidor) o el de Windows (modo local)."""
+    return getattr(_PEDIDO, "usuario", None) or getpass.getuser()
+
+
+def pc_actual():
+    return getattr(_PEDIDO, "pc", None) or socket.gethostname()
+
+
+def registrar_acceso(con, nombre_usuario, ip, resultado, detalle=""):
+    """Registro de ingresos y salidas (tabla `acceso`): solo se agregan filas, nunca se cambian."""
+    con.execute("INSERT INTO acceso (fecha, nombre_usuario, ip, resultado, detalle) VALUES (?, ?, ?, ?, ?)",
+                (ahora_utc(), nombre_usuario or "", ip or "", resultado, detalle or ""))
+
+
 def registrar_evento(con, accion, tabla, clave, antes, despues):
     """Agrega una fila a `evento`; se llama dentro de la transacción del cambio."""
     con.execute(
         "INSERT INTO evento (fecha, usuario, pc, accion, tabla, clave, antes, despues) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (
             ahora_utc(),
-            getpass.getuser(),
-            socket.gethostname(),
+            usuario_actual(),
+            pc_actual(),
             accion,
             tabla,
             _json(clave),

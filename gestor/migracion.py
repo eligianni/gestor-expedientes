@@ -13,7 +13,6 @@
 Todas las columnas se buscan por NOMBRE normalizado (util.clave_encabezado), nunca por posición.
 """
 import copy
-import getpass
 import re
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
@@ -481,7 +480,7 @@ def _datos_expediente(plan, hoja_origen):
         "sii": {"cod_tramite": plan["sii"]} if plan["sii"] else {},
         "gde": {},
         "sap": {}, "notas_aclaratorias": [], "checklist": {}, "correctivo": {}, "eventual": {}, "centralizada": {},
-        "historial": [{"fecha": db.ahora_utc(), "usuario": getpass.getuser(), "accion": "MIGRACION",
+        "historial": [{"fecha": db.ahora_utc(), "usuario": db.usuario_actual(), "accion": "MIGRACION",
                        "estado": plan["estado"], "origen": hoja_origen}],
     }
     if any(v for k, v in gde.items() if k != "remitos_rm"):
@@ -498,7 +497,7 @@ def migrar(con, hojas_numeracion, hojas_remitos, archivos=""):
     """Planifica y escribe en una sola transacción: entregas, proveedores faltantes y expedientes. Devuelve el informe."""
     informe = planificar(con, hojas_numeracion, hojas_remitos)
     ahora = db.ahora_utc()
-    usuario = getpass.getuser()
+    usuario = db.usuario_actual()
     creados = 0
     with db.transaccion(con):
         entregas = {}
@@ -660,7 +659,7 @@ def migrar_centralizadas(con, hojas, archivo=""):
         oc = db.leer_fila(con, "oc", {"numero": numero})
         negocio.actualizar_oc(con, numero, oc["version"], {"centralizada": 1})
     ahora = db.ahora_utc()
-    usuario = getpass.getuser()
+    usuario = db.usuario_actual()
     creados = 0
     with db.transaccion(con):
         for plan in informe["validaciones"]:

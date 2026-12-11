@@ -1,7 +1,7 @@
 # Gestor de expedientes de pago — instructivo
 
-Programa local para las OC, los consumos y los expedientes de pago del HBI y del CASPH. Corre en cada PC y las dos
-usuarias comparten la misma base. No necesita internet.
+Programa para las OC, los consumos y los expedientes de pago del HBI y del CASPH. Sin internet. Corre en cada PC con la
+base compartida o, instalado en el servidor (`docs/SERVIDOR.md`), cada una entra con su usuario y contraseña.
 
 ## Instalar Python
 
