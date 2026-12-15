@@ -2922,13 +2922,14 @@ def _fecha_hoy(hoy):
         raise ErrorValidacion('La fecha "hoy" no es válida (se espera AAAA-MM-DD).') from None
 
 
-def _expedientes_por_celda(con, anio):
-    """{(oc, período): [filas]} de los expedientes no anulados del año, con el estado de su entrega."""
+def _expedientes_por_celda(con, desde, hasta):
+    """{(oc, período): [filas]} de los expedientes no anulados de los períodos `desde`..`hasta` (AAAA-MM), con el estado
+    de su entrega."""
     filas = con.execute(
         "SELECT e.id, e.tipo, e.oc, e.periodo, e.estado, e.datos, en.estado AS estado_entrega FROM expediente e "
         "LEFT JOIN entrega en ON en.id = e.entrega_id "
-        "WHERE e.oc IS NOT NULL AND e.estado <> 'ANULADO' AND e.periodo LIKE ? ORDER BY e.id",
-        ("%04d-%%" % anio,),
+        "WHERE e.oc IS NOT NULL AND e.estado <> 'ANULADO' AND e.periodo >= ? AND e.periodo <= ? ORDER BY e.id",
+        (desde, hasta),
     )
     celdas = {}
     for fila in filas:
@@ -2963,14 +2964,55 @@ def _celda_calendario(periodo, vig_desde, vig_fin, expedientes, hoy, dias_gracia
     return celda
 
 
-def calendario(con, anio, efector=None, tipo=None, sap=None, hoy=None):
-    """Una fila por OC no excluida con vigencia y 12 celdas (una por mes) con estado, letra y marcas."""
+MAX_MESES_CALENDARIO = 36
+
+
+def _mes_calendario(valor, que):
+    m = re.fullmatch(r"(\d{4})-(\d{2})", str(valor or "").strip())
+    if m is None or not 2000 <= int(m.group(1)) <= 2100 or not 1 <= int(m.group(2)) <= 12:
+        raise ErrorValidacion("El mes %s del calendario no es válido (AAAA-MM)." % que)
+    return int(m.group(1)), int(m.group(2))
+
+
+def meses_del_calendario(anio=None, desde=None, hasta=None):
+    """Períodos AAAA-MM que muestra el calendario: de `desde` a `hasta` o, si no vienen, los 12 meses de `anio`."""
+    if desde or hasta:
+        a1, m1 = _mes_calendario(desde or hasta, "desde")
+        a2, m2 = _mes_calendario(hasta or desde, "hasta")
+        if (a2, m2) < (a1, m1):
+            raise ErrorValidacion("En el calendario, «hasta» tiene que ser igual o posterior a «desde».")
+        meses = []
+        while (a1, m1) <= (a2, m2):
+            meses.append("%04d-%02d" % (a1, m1))
+            a1, m1 = (a1 + 1, 1) if m1 == 12 else (a1, m1 + 1)
+        if len(meses) > MAX_MESES_CALENDARIO:
+            raise ErrorValidacion("El calendario muestra hasta %d meses: achicá el rango." % MAX_MESES_CALENDARIO)
+        return meses
     try:
         anio = int(anio)
     except (TypeError, ValueError):
         raise ErrorValidacion("El año del calendario no es válido.") from None
     if not 2000 <= anio <= 2100:
         raise ErrorValidacion("El año del calendario no es válido.")
+    return ["%04d-%02d" % (anio, mes) for mes in range(1, 13)]
+
+
+def _coincide_proveedor(texto, oc):
+    """Proveedor buscado por SAP (con o sin ceros adelante) o por parte de la razón social, sin tildes ni mayúsculas."""
+    buscado = util.normalizar_texto(texto)
+    if not buscado:
+        return True
+    if buscado.isdigit() and util.sap_sin_ceros(buscado) == util.sap_sin_ceros(oc["sap"]):
+        return True
+    return buscado in util.normalizar_texto(oc["razon_social"] or "") or buscado in str(oc["sap"])
+
+
+def calendario(con, anio=None, efector=None, tipo=None, sap=None, hoy=None, desde=None, hasta=None, proveedor=None,
+               area=None):
+    """Una fila por OC no excluida con vigencia y una celda por mes (los 12 de `anio` o de `desde` a `hasta`) con su
+    estado y letra. Filtros: efector, tipo, SAP, proveedor (SAP o razón social) y área a cargo («Sin área» = ninguna)."""
+    meses = meses_del_calendario(anio, desde, hasta)
+    anio = int(meses[0][:4])
     hoy = _fecha_hoy(hoy)
     parametros = db.leer_parametros(con)
     dias_gracia = int(parametros.get("dias_gracia", 10))
@@ -2982,10 +3024,16 @@ def calendario(con, anio, efector=None, tipo=None, sap=None, hoy=None):
         if valor and (validos is None or valor in validos):
             sql += " AND oc.%s = ?" % columna
             parametros_sql.append(str(valor))
-    expedientes = _expedientes_por_celda(con, anio)
+    expedientes = _expedientes_por_celda(con, meses[0], meses[-1])
+    areas = areas_de_ocs(con)
     filas = []
     for oc in con.execute(sql + " ORDER BY p.razon_social, oc.numero", parametros_sql):
         oc = dict(oc)
+        if proveedor and not _coincide_proveedor(proveedor, oc):
+            continue
+        area_oc = areas.get(oc["numero"], "")
+        if area and (area_oc or SIN_AREA) != area:
+            continue
         fin = _fin_vigencia(oc)
         if not fin:
             continue
@@ -2995,9 +3043,9 @@ def calendario(con, anio, efector=None, tipo=None, sap=None, hoy=None):
             continue
         dia = int(oc.get("dia_inicio_periodo") or 1)
         celdas = [
-            _celda_calendario(limites_de_periodo("%04d-%02d" % (anio, mes), dia), vig_desde, vig_fin,
-                              expedientes.get((oc["numero"], "%04d-%02d" % (anio, mes)), []), hoy, dias_gracia)
-            for mes in range(1, 13)
+            _celda_calendario(limites_de_periodo(periodo, dia), vig_desde, vig_fin,
+                              expedientes.get((oc["numero"], periodo), []), hoy, dias_gracia)
+            for periodo in meses
         ]
         if all(c["estado"] == "fuera" for c in celdas):
             continue
@@ -3010,10 +3058,12 @@ def calendario(con, anio, efector=None, tipo=None, sap=None, hoy=None):
             "oc": oc["numero"], "efector": oc["efector"], "sap": oc["sap"], "razon_social": oc["razon_social"],
             "objeto": oc["objeto"], "tipo": oc["tipo"], "vig_desde": oc["vig_desde"], "vig_hasta": fin,
             "vence_pronto": not cerrada and 0 <= (vig_fin - hoy).days <= dias_aviso, "cerrada": cerrada,
-            "centralizada": oc_es_centralizada(con, oc), "finalizada": cerrada or vig_fin < hoy,
+            "centralizada": oc_es_centralizada(con, oc), "finalizada": cerrada or vig_fin < hoy, "area": area_oc,
             "celdas": celdas,
         })
-    return {"anio": anio, "hoy": util.iso(hoy), "estados": ESTADOS_CALENDARIO, "filas": filas}
+    return {"anio": anio, "meses": meses, "desde": meses[0], "hasta": meses[-1], "hoy": util.iso(hoy),
+            "estados": ESTADOS_CALENDARIO, "areas": sorted(responsables_por_area(db.leer_parametros(con))) + [SIN_AREA],
+            "filas": filas}
 
 
 # --- Alertas de Inicio (paso 23) ---------------------------------------------

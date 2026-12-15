@@ -122,3 +122,64 @@ class PruebaCalendario(ayudas.CasoConServidor):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PruebaFiltrosCalendario(ayudas.CasoConServidor):
+    """Rango de meses (puede cruzar el año), proveedor por SAP o razón social, y área a cargo."""
+
+    def setUp(self):
+        super().setUp()
+        con = db.conectar(self.entorno.ruta_base)
+        try:
+            datos_prueba.armar_expediente_efia(con)
+        finally:
+            con.close()
+        self.oc = datos_prueba.OC_EFIA_MANUAL["numero"]
+
+    def _pedir(self, consulta):
+        resp = self.servidor.get("/api/calendario?hoy=2026-09-20&" + consulta)
+        return resp.estado, resp.json()
+
+    def _ocs(self, consulta):
+        estado, cuerpo = self._pedir(consulta)
+        self.assertEqual(estado, 200, cuerpo)
+        return [f["oc"] for f in cuerpo["datos"]["filas"]]
+
+    def test_rango_de_meses_que_cruza_el_anio(self):
+        estado, cuerpo = self._pedir("desde=2025-11&hasta=2026-08")
+        self.assertEqual(estado, 200, cuerpo)
+        datos = cuerpo["datos"]
+        self.assertEqual(datos["meses"][0], "2025-11")
+        self.assertEqual(datos["meses"][-1], "2026-08")
+        self.assertEqual(len(datos["meses"]), 10)
+        fila = next(f for f in datos["filas"] if f["oc"] == self.oc)
+        self.assertEqual([c["periodo"] for c in fila["celdas"]], datos["meses"])
+        # agosto 2026 tiene el expediente de EFIA (última celda)
+        self.assertIsNotNone(fila["celdas"][-1]["expediente_id"])
+
+    def test_rango_invalido(self):
+        self.assertEqual(self._pedir("desde=2026-08&hasta=2026-01")[0], 400)
+        self.assertEqual(self._pedir("desde=2020-01&hasta=2026-01")[0], 400)  # más de 36 meses
+        self.assertEqual(self._pedir("desde=2026-13")[0], 400)
+
+    def test_proveedor_por_sap_o_razon_social(self):
+        sap = datos_prueba.OC_EFIA_MANUAL["sap"]
+        self.assertIn(self.oc, self._ocs("anio=2026&proveedor=" + sap))
+        self.assertIn(self.oc, self._ocs("anio=2026&proveedor=efia"))  # sin mayúsculas
+        self.assertNotIn(self.oc, self._ocs("anio=2026&proveedor=otro%20proveedor"))
+
+    def test_area(self):
+        estado, cuerpo = self._pedir("anio=2026")
+        self.assertIn("Sin área", cuerpo["datos"]["areas"])
+        self.assertIn(self.oc, self._ocs("anio=2026&area=Sin%20%C3%A1rea"))
+        self.assertNotIn(self.oc, self._ocs("anio=2026&area=Mantenimiento"))
+        resp = self.servidor.get("/api/oc/%s" % self.oc)
+        version = (resp.json()["datos"].get("area") or {}).get("version")
+        self.assertEqual(self.servidor.put("/api/oc/%s/area" % self.oc, {"version": version, "area": "Mantenimiento"}).estado, 200)
+        self.assertIn(self.oc, self._ocs("anio=2026&area=Mantenimiento"))
+        fila = next(f for f in self._pedir("anio=2026")[1]["datos"]["filas"] if f["oc"] == self.oc)
+        self.assertEqual(fila["area"], "Mantenimiento")
+
+    def test_excel_con_los_filtros(self):
+        resp = self.servidor.get("/api/exportes/calendario.xlsx?desde=2025-11&hasta=2026-02&proveedor=efia")
+        self.assertEqual(resp.estado, 200)

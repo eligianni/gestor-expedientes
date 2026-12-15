@@ -933,3 +933,26 @@ body.sin-sesion .marco, body.sin-sesion .saltar { display: none; }
 /* «Solo consulta»: sin las acciones principales de las cabeceras ni Importar (el servidor igual las rechaza). */
 body.rol-consulta .cabecera-pantalla button:not(.secundario),
 body.rol-consulta .menu button[data-pantalla="pantalla-importar"] { display: none; }
+
+/* --- Calendario: botón «Filtros», etiquetas de los filtros aplicados y su ventana --- */
+.filtros-aplicados { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 16px; }
+.boton-filtros { display: inline-flex; align-items: center; gap: 8px; }
+.filtro-etiqueta { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 0 0 14px;
+  border: 1px solid var(--primario-borde); border-radius: 999px; background: var(--primario-suave); color: var(--texto);
+  font-size: 13px; }
+.filtro-rotulo { color: var(--texto-suave); }
+.filtro-etiqueta:not(:has(.filtro-quitar)) { padding-right: 14px; }
+.filtro-quitar { min-height: 0; min-width: 0; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 999px;
+  background: transparent; color: var(--texto-suave); font-size: 16px; line-height: 1; }
+.filtro-quitar:hover { background: var(--superficie); color: var(--texto); }
+.filtro-limpiar { font-size: 13px; }
+.dialogo-filtros { width: min(560px, calc(100vw - 32px)); }
+.filtro-grupo { margin: 16px 0 8px; padding: 0; border: 0; }
+.filtro-grupo legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
+.fila-filtros { display: flex; flex-wrap: wrap; gap: 12px 24px; }
+.fila-filtros .campo { margin: 0; }
+.mes-y-anio { display: flex; gap: 8px; }
+.mes-y-anio .entrada-corta { width: 84px; }
+.atajos-meses { margin-top: 8px; }
+.atajos-meses button { min-height: 36px; padding: 4px 12px; font-size: 13px; }
+.cal-mes-anio { display: block; font-size: 10.5px; color: var(--texto-tenue); font-weight: 500; }
