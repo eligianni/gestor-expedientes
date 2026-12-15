@@ -109,7 +109,7 @@ azul), que se llegue a todos los botones y campos, que no haya textos en inglés
 palabra además del color.
 
 - [ ] Inicio: alertas ordenadas por urgencia, cada una con su marca (▲ ■ ●) y enlace al expediente u OC.
-- [ ] Calendario: filtros por año, efector, tipo y SAP; cada celda se lee con su letra y abre el expediente con Enter.
+- [ ] Calendario: «Filtros» (meses, proveedor, área, tipo) quedan como etiquetas; cada celda se lee con su letra y abre con Enter.
 - [ ] Órdenes de compra: búsqueda, ficha con renglones y consumo, edición de objeto, prórroga y marcas; PDF de la OC
   (leer, revisar con las casillas Tomar y aplicar). Tablas: ordenar, filtrar por columna, elegir columnas, guardar una
   vista y exportar a Excel.

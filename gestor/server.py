@@ -574,6 +574,8 @@ def calendario(h, m, cuerpo):
     return 200, _ok(negocio.calendario(
         h.conexion(), q.get("anio") or "", efector=None if efector == "Ambos" else efector,
         tipo=q.get("tipo") or None, sap=q.get("sap") or None, hoy=q.get("hoy") or None,
+        desde=q.get("desde") or None, hasta=q.get("hasta") or None, proveedor=q.get("proveedor") or None,
+        area=q.get("area") or None,
     ))
 
 
