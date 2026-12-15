@@ -12,6 +12,7 @@ Todo desde la raíz del proyecto, en Git Bash.
 | Install | nada — solo biblioteca estándar; nunca `pip install` |
 | Arrancar | `python app.py` — abre http://127.0.0.1:8765 (si está ocupado, 8766..8775) |
 | Arrancar sin navegador | `python app.py --no-browser --port 8765` |
+| Modo servidor | con `servidor.json` (`"modo": "servidor"`): `python app.py` (HTTPS, usuarios); `--crear-usuario`, `--crear-certificado NOMBRE IP` — ver `docs/SERVIDOR.md` |
 | Prueba de humo | `python app.py --check` — levanta, pide `/api/salud`, imprime el JSON y sale 0 |
 | Formato / lint | `python -m compileall -q app.py gestor tests` |
 | Test de un módulo | `python -W error::DeprecationWarning -m unittest tests.test_<modulo> -v` |
@@ -53,6 +54,7 @@ en `finally`. Textos: `negocio.contexto_textos` → `gestor/textos.py` (puro) �
 | `gestor/migracion.py` | `db`, `util`, `xlsx`, `negocio` | `server` |
 | `gestor/correo.py` | `config`, `db`, `negocio`, `oc_pdf`, `pdf_texto`, `util` | `server`; escribir en el buzón |
 | `gestor/textos.py`, `gestor/letras.py`, `gestor/util.py` | stdlib, `util`, `letras` | base, archivos, `negocio` |
+| `gestor/auth.py` | `db` | `server`, `negocio`; guardar contraseñas o tokens en claro |
 | `gestor/db.py` | stdlib | cualquier otro módulo de `gestor` salvo `config` |
 | `web/*` | nada externo (sin CDN); archivos propios en `web/` (la fuente en `web/fuentes/`) | llamar `fetch` fuera de `api()` |
 | `tests/*` | `gestor.*`, `tests.ayudas`, `tests.datos_prueba` | tocar `datos/` |
@@ -76,6 +78,8 @@ en `finally`. Textos: `negocio.contexto_textos` → `gestor/textos.py` (puro) �
 | Área a cargo de la OC | `negocio.area_de_contactos` + parámetro `areas_responsables` + tabla `oc_area` |
 | Migración del seguimiento en Excel | `gestor/migracion.py` (NUMERACIÓN + solapa HBI 20252026 → expedientes, entregas) |
 | Pantalla Tablas y su Excel | `gestor/tablas.py` (columnas por tabla) + `web/app.js` (filtros, orden, vistas) |
+| Usuarios, contraseñas, sesiones y permisos (modo servidor) | `gestor/auth.py` (`ROLES`, `puede`, `SESIONES`); tablas `usuario` y `acceso` en `db.ESQUEMA_SEGUIMIENTO` |
+| Config del modo servidor | `servidor.json` al lado del config.json (gitignored) vía `config.cargar_servidor` |
 | Identidad de la app | `gestor/__init__.py` → `APP_ID = "gestor-expedientes"`, `__version__ = "0.1.0"` |
 | Ícono | `web/icono.svg` (pestaña y encabezado, en `ESTATICOS`) y `icono.ico` en la raíz (acceso directo de Windows; PNG de 16 a 256 px) |
 
@@ -155,6 +159,22 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
 `.claude/skills/agregar-control/SKILL.md` (control nuevo).
 
 ## Gotchas
+
+- Modo servidor (`servidor.json` con `"modo": "servidor"`, ver `docs/SERVIDOR.md`): `app.py` no arranca sin certificado
+  (`server.contexto_tls`, TLS ≥ 1.2), sin administradora ni con la base en una carpeta de red. `crear_servidor(puerto, cfg,
+  servidor=, tls=)`: sin `servidor` es el modo local de siempre (127.0.0.1, sin usuarios; los tests lo usan así). En el
+  servidor `Manejador._autorizar` pide la cookie `__Host-gestor_sesion` (sesiones solo en memoria, `auth.SESIONES`) salvo
+  `PUBLICAS`; `debe_cambiar_clave` deja solo `auth.RUTAS_DE_SESION`; `auth.puede(rol, metodo, ruta)` (ADMIN todo,
+  CONTABLE todo menos `_SOLO_ADMIN`, CONSULTA solo GET + exportar Tablas); `NO_EN_SERVIDOR` (apagar, cambiar la base) y
+  abrir carpeta → rechazados; `verify_request` filtra `redes_permitidas`; `carpetas_permitidas` limita
+  `negocio.pdfs_de_carpeta`. Todo POST/PUT pasa `_origen_valido` (Origin = Host; en local solo si viene). Cabeceras de
+  seguridad en toda respuesta (`cabeceras_seguridad`, CSP `'self'`: nada de scripts ni estilos en línea en el HTML).
+  El autor de los cambios es `db.usuario_actual()` / `db.pc_actual()` (thread-local que fija el servidor por pedido; en
+  local, el usuario de Windows): nunca `getpass.getuser()` en `negocio`, `importar` o `migracion`. Login, salida,
+  fallidos y desbloqueos van a la tabla `acceso` (`db.registrar_acceso`, solo se agregan filas; el bloqueo se calcula de
+  ahí). En `app.js`: `arrancar` → `/api/sesion`; `mostrarIngreso`, `mostrarCambioClave`, `pintarUsuario`, y
+  Configuración en el servidor `cargarConfiguracionServidor` (usuarios, ingresos recientes). Tests: `tests/test_modo_servidor.py`
+  (baja `auth.ITERACIONES` para ir rápido).
 
 - `unittest discover` sin tests sale con código 5 en Python ≥ 3.12: el primer gate de tests es el paso 1.
 - `N° O/C` en el Excel usa el signo de grado (U+00B0); los encabezados se comparan normalizados (`util.clave_encabezado`).
