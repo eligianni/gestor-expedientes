@@ -752,7 +752,26 @@ button.enlace:hover { background: none; color: var(--primario-hover); }
   display: grid; place-items: center; font-size: 11px; background: var(--superficie); border: 1px solid var(--borde-fuerte); color: var(--texto-suave); }
 .comunicacion.pendiente { border-color: var(--pendiente-plazo); box-shadow: inset 3px 0 0 var(--aviso); }
 .comunicacion.vencida { border-color: var(--error-fondo); box-shadow: inset 3px 0 0 var(--error); }
+.comunicacion.urgente { border-color: var(--error); box-shadow: inset 4px 0 0 var(--error); }
 .comunicacion.anulada { opacity: 0.65; }
+.mails-vinculados { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.mails-vinculados li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; }
+.mail-elegido { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.dialogo-mail { width: min(980px, calc(100vw - 32px)); }
+.mail-busqueda { display: flex; align-items: flex-end; gap: 8px; }
+.mail-busqueda .campo { flex: 1; margin: 0; }
+.mail-columnas { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 16px; margin-top: 12px; }
+.mail-resultados, .mail-vista { min-height: 120px; max-height: 52vh; overflow-y: auto; }
+.mail-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.mail-opcion { display: grid; justify-items: start; justify-content: stretch; gap: 2px; width: 100%; min-height: 44px; padding: 8px 12px; text-align: left;
+  background: var(--superficie); color: var(--texto); border: 1px solid var(--borde); border-radius: var(--radio); }
+.mail-opcion:hover { background: var(--neutro-fondo); }
+.mail-opcion[aria-pressed="true"] { background: var(--primario-suave); border-color: var(--primario-borde); }
+.mail-opcion span { font-size: 12.5px; }
+.mail-vista h3 { margin: 0 0 4px; }
+.mail-texto { margin: 8px 0 0; padding: 12px; white-space: pre-wrap; word-break: break-word; font-family: inherit;
+  background: var(--superficie-hundida); border: 1px solid var(--borde); border-radius: var(--radio); }
+@media (max-width: 720px) { .mail-columnas { grid-template-columns: 1fr; } }
 .comunicacion.anulada .comunicacion-detalle, .comunicacion.anulada strong { text-decoration: line-through; }
 .comunicacion-cabecera { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .comunicacion-acciones { margin-left: auto; display: flex; gap: 6px; }

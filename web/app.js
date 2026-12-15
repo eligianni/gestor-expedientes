@@ -353,7 +353,7 @@ function itemAlerta(alerta) {
   } else if (alerta.tipo === "comunes_de_centralizadas") {
     acciones.push(el("button", { type: "button", clase: "secundario", texto: "Ir a Centralizadas",
       onclick: () => mostrarPantalla("pantalla-centralizadas", true) }));
-  } else if (alerta.tipo === "comunicacion_sin_responder") {
+  } else if (alerta.tipo === "comunicacion_sin_responder" || alerta.tipo === "comunicacion_urgente") {
     acciones.push(el("button", { type: "button", clase: "secundario", texto: alerta.expediente_id ? "Responder" : "Ver comunicaciones",
       onclick: () => (alerta.expediente_id ? irAExpedienteComunicaciones(alerta.expediente_id)
         : (comEstado.filtro = "PENDIENTE", mostrarPantalla("pantalla-comunicaciones", true))) }));
@@ -6265,6 +6265,14 @@ function itemComunicacion(c, opciones) {
   const zonaEdicion = el("div", {});
   const hilo = hiloComunicacion(c, opciones);
   if (c.estado !== "ANULADA") {
+    acciones.push(el("button", { type: "button", clase: "secundario boton-chico", "aria-pressed": c.urgente ? "true" : "false",
+      texto: c.urgente ? "Quitar urgente" : "! Urgente", onclick: async () => {
+        limpiarAvisos();
+        if (await api("PUT", "/api/comunicaciones/" + c.id, { version: c.version, cambios: { urgente: !c.urgente } })) {
+          mostrarAviso(c.urgente ? "Ya no está marcada como urgente." : "Marcada como urgente.", "exito");
+          opciones.recargar();
+        }
+      } }));
     acciones.push(botonLapiz("Editar la comunicación", async () => {
       if (zonaEdicion.firstChild) { vaciar(zonaEdicion); return; }
       zonaEdicion.append(await formularioComunicacion({ sap: c.sap, razon: c.razon_social, existente: c }, opciones.recargar));
@@ -6286,10 +6294,12 @@ function itemComunicacion(c, opciones) {
   if (c.estado === "RESUELTA") meta.push("resuelta el " + fechaCorta(c.fecha_resuelta) + (c.resolucion ? ": " + c.resolucion : ""));
   if (c.estado === "ANULADA") meta.push("anulada: «" + c.motivo_anulacion + "»");
   if (c.estado === "PENDIENTE") meta.push("recordar a los " + c.plazo_dias + " días de la última novedad");
+  const abierta = c.estado === "PENDIENTE" || c.estado === "REGISTRADA";
   return el("li", { clase: "comunicacion" + (c.vencida ? " vencida" : c.estado === "PENDIENTE" ? " pendiente" : "")
-    + (c.estado === "ANULADA" ? " anulada" : ""), "data-ic": ICONO_VIA[c.via] || "•" },
+    + (c.estado === "ANULADA" ? " anulada" : "") + (c.urgente && abierta ? " urgente" : ""), "data-ic": ICONO_VIA[c.via] || "•" },
   el("div", { clase: "comunicacion-cabecera" },
     el("strong", { texto: c.asunto }),
+    c.urgente && abierta ? el("span", { clase: "pastilla pastilla-error", texto: "Urgente" }) : null,
     el("span", { clase: "pastilla pastilla-" + (c.vencida ? "error" : tono), texto: texto + (c.vencida ? " · " + hace(c.dias) : "") }),
     el("span", { clase: "texto-suave", texto: c.via + " · " + (c.sentido === "RECIBIDA" ? "Recibida de " : "Enviada a ") + (c.con_quien || "—") }),
     el("span", { clase: "comunicacion-acciones" }, ...acciones)),
@@ -6300,8 +6310,121 @@ function itemComunicacion(c, opciones) {
     c.expediente_id ? el("button", { type: "button", clase: "enlace", texto: "Expediente " + c.expediente_id
       + (c.expediente_periodo ? " (" + c.expediente_periodo + ")" : ""), onclick: () => irAExpedienteComunicaciones(c.expediente_id) }) : null) : null,
   el("p", { clase: "comunicacion-meta", texto: meta.filter(Boolean).join(" · ") }),
+  mailsVinculados(c, opciones),
   zonaEdicion,
   hilo);
+}
+
+/** Enlace «Abrir en Gmail» (pestaña nueva) y los adjuntos de un mail vinculado. */
+function enlaceMail(m) {
+  return el("span", { clase: "mail-enlace" },
+    m.enlace ? el("a", { href: m.enlace, target: "_blank", rel: "noopener noreferrer", texto: "Abrir en Gmail ↗" }) : null,
+    m.adjuntos && m.adjuntos.length ? el("span", { clase: "texto-suave", texto: " · Adjuntos: " + m.adjuntos.join(", ") }) : null);
+}
+
+/** Mails vinculados al crear la comunicación (los del hilo se ven en cada actualización). */
+function mailsVinculados(c, opciones) {
+  const propios = (c.mails || []).filter((m) => !m.actualizacion_id);
+  if (!propios.length) return null;
+  return el("ul", { clase: "mails-vinculados", "aria-label": "Mails vinculados" }, ...propios.map((m) => el("li", {},
+    el("span", { "aria-hidden": "true", texto: "✉ " }),
+    el("span", { texto: (m.fecha_mail ? fechaCorta(m.fecha_mail) + " · " : "") + m.asunto + (m.de ? " — " + m.de : "") + " " }),
+    enlaceMail(m),
+    c.estado === "ANULADA" ? null : el("button", { type: "button", clase: "secundario boton-chico", texto: "Desvincular", onclick: async () => {
+      if (!confirm("¿Desvincular el mail «" + m.asunto + "» de esta comunicación? (En Gmail no cambia nada.)")) return;
+      limpiarAvisos();
+      if (await api("POST", "/api/comunicaciones/mails/" + m.id + "/desvincular", { version: m.version })) {
+        mostrarAviso("Mail desvinculado.", "exito");
+        opciones.recargar();
+      }
+    } }))));
+}
+
+/** Ventana para buscar un mail en Gmail (solo lectura: no marca nada como leído) y elegirlo.
+ * `alElegir(mail, estado)` recibe el mail leído (texto, adjuntos, sentido) y devuelve si se pudo usar. */
+function abrirDialogoElegirMail(opciones) {
+  const anterior = document.getElementById("dialogo-mail");
+  if (anterior) anterior.remove();
+  const buscar = entrada("", { id: "mail-buscar", type: "search", autocomplete: "off",
+    placeholder: "from:proveedor@… · subject:factura · FC 759 · OC 4500…" });
+  const resultados = el("div", { clase: "mail-resultados", "aria-live": "polite" });
+  const vista = el("div", { clase: "mail-vista" });
+  let estadoNuevo = null;
+  if (opciones.comunicacion) {
+    const c = opciones.comunicacion;
+    const lista = c.estado === "PENDIENTE" ? [["", "Sigue pendiente de respuesta"], ["RESUELTA", "Resuelve la comunicación"]]
+      : c.estado === "RESUELTA" ? [["", "Sigue resuelta"], ["PENDIENTE", "Reabre: queda pendiente de respuesta"]]
+        : [["", "Sin cambios"], ["PENDIENTE", "Queda pendiente de respuesta"], ["RESUELTA", "Resuelve la comunicación"]];
+    estadoNuevo = selector(lista[0][0], lista);
+    estadoNuevo.id = "mail-estado";
+  }
+  const usar = el("button", { type: "button", texto: opciones.textoBoton || "Vincular este mail", disabled: true });
+  let elegido = null;
+  const mostrarVista = async (m, boton) => {
+    resultados.querySelectorAll("[aria-pressed]").forEach((b) => b.setAttribute("aria-pressed", "false"));
+    boton.setAttribute("aria-pressed", "true");
+    usar.disabled = true;
+    elegido = null;
+    vaciar(vista, el("p", { clase: "texto-suave", texto: "Leyendo el mail…" }));
+    const leido = await api("GET", "/api/correo/mails/" + encodeURIComponent(m.uid) + "?message_id=" + encodeURIComponent(m.message_id));
+    if (!leido) { vaciar(vista); avisoEnDialogo(dialogo, ultimoError()); return; }
+    elegido = leido;
+    usar.disabled = false;
+    vaciar(vista,
+      el("h3", { texto: leido.asunto }),
+      el("p", { clase: "texto-suave", texto: (leido.sentido === "ENVIADA" ? "Enviado a " + leido.para : "De " + leido.de)
+        + (leido.fecha ? " · " + fechaCorta(leido.fecha) : "") }),
+      el("p", {}, enlaceMail(leido)),
+      el("pre", { clase: "mail-texto", texto: leido.texto || "(sin texto)" }));
+  };
+  const hacerBusqueda = async (texto) => {
+    const q = new URLSearchParams();
+    if (texto) q.set("texto", texto);
+    if (opciones.sap) q.set("sap", opciones.sap);
+    vaciar(resultados, el("p", { clase: "texto-suave", texto: "Buscando en Gmail…" }));
+    vaciar(vista);
+    const datos = await api("GET", "/api/correo/mails?" + q.toString());
+    if (!datos) { vaciar(resultados); avisoEnDialogo(dialogo, ultimoError()); return; }
+    const caja = dialogo.querySelector(".dialogo-error");
+    if (caja) caja.remove();
+    if (!texto && datos.consulta) buscar.value = datos.consulta;
+    if (!datos.consulta) { vaciar(resultados, el("p", { clase: "texto-suave", texto: "Escribí qué buscar." })); return; }
+    if (!datos.mails.length) { vaciar(resultados, el("p", { clase: "texto-suave", texto: "No se encontraron mails." })); return; }
+    vaciar(resultados, el("ul", { clase: "mail-lista", "aria-label": "Mails encontrados" }, ...datos.mails.map((m) => {
+      const boton = el("button", { type: "button", clase: "mail-opcion", "aria-pressed": "false" },
+        el("strong", { texto: m.asunto }),
+        el("span", { clase: "texto-suave", texto: (m.fecha ? fechaCorta(m.fecha) + " · " : "")
+          + (m.de_direccion === (datos.cuenta || "") ? "Para " + m.para : m.de) }));
+      boton.addEventListener("click", () => mostrarVista(m, boton));
+      return el("li", {}, boton);
+    })));
+  };
+  const dialogo = el("dialog", { id: "dialogo-mail", clase: "dialogo dialogo-mail", "aria-labelledby": "mail-titulo" },
+    el("div", { clase: "dialogo-encabezado" },
+      el("h2", { id: "mail-titulo", texto: opciones.titulo || "Elegir un mail de Gmail" }),
+      el("p", { clase: "texto-suave", texto: "Busca en todo el correo conectado (recibidos y enviados), igual que el buscador de Gmail. "
+        + "Solo se lee: no se marca nada como leído ni se mueve." })),
+    el("div", { clase: "dialogo-cuerpo" },
+      el("form", { clase: "mail-busqueda", role: "search", onsubmit: (e) => { e.preventDefault(); hacerBusqueda(buscar.value.trim()); } },
+        campoFormulario("mail-buscar", "Buscar", buscar),
+        el("button", { type: "submit", clase: "secundario", texto: "Buscar" })),
+      el("div", { clase: "mail-columnas" }, resultados, vista),
+      estadoNuevo ? campoFormulario("mail-estado", "Estado de la comunicación", estadoNuevo) : null),
+    el("div", { clase: "acciones dialogo-acciones" }, usar,
+      el("button", { type: "button", clase: "secundario", texto: "Cancelar", onclick: () => dialogo.close() })));
+  usar.addEventListener("click", async () => {
+    if (!elegido) return;
+    usar.disabled = true;
+    const listo = await opciones.alElegir(elegido, estadoNuevo ? estadoNuevo.value : "");
+    usar.disabled = false;
+    if (listo) dialogo.close();
+    else avisoEnDialogo(dialogo, ultimoError());
+  });
+  dialogo.addEventListener("close", () => dialogo.remove());
+  document.body.append(dialogo);
+  dialogo.showModal();
+  buscar.focus();
+  if (opciones.sap) hacerBusqueda("");
 }
 
 const SENTIDO_ACTUALIZACION = { ENVIADA: "Enviada a ", RECIBIDA: "Recibida de ", NOTA: "Nota interna" };
@@ -6317,11 +6440,22 @@ function hiloComunicacion(c, opciones) {
       zona.append(formularioActualizacion(c, opciones.recargar));
       zona.querySelector("textarea").focus();
     } });
+  const vincular = c.estado === "ANULADA" ? null : el("button", { type: "button", clase: "secundario boton-chico",
+    texto: "✉ Vincular un mail", onclick: () => abrirDialogoElegirMail({ sap: c.sap, comunicacion: c,
+      titulo: "Vincular un mail a «" + c.asunto + "»", textoBoton: "Sumar al hilo",
+      alElegir: async (mail, estadoNuevo) => {
+        const hecho = await api("POST", "/api/comunicaciones/" + c.id + "/mails",
+          { version: c.version, mail: { uid: mail.uid, message_id: mail.message_id }, estado: estadoNuevo });
+        if (!hecho) return false;
+        mostrarAviso("Mail sumado al hilo.", "exito");
+        opciones.recargar();
+        return true;
+      } }) });
   if (!items.length && !agregar) return null;
   return el("div", { clase: "hilo" },
     items.length ? el("ol", { clase: "hilo-lista", "aria-label": "Actualizaciones de «" + c.asunto + "»" }, ...items) : null,
     zona,
-    agregar ? el("div", { clase: "acciones" }, agregar) : null);
+    agregar ? el("div", { clase: "acciones" }, agregar, vincular) : null);
 }
 
 function itemActualizacion(a, opciones) {
@@ -6363,6 +6497,7 @@ function itemActualizacion(a, opciones) {
       a.anulada ? el("span", { clase: "pastilla pastilla-neutra", texto: "Anulada" }) : null,
       el("span", { clase: "comunicacion-acciones" }, ...acciones)),
     cuerpo,
+    a.mail ? el("p", { clase: "comunicacion-meta" }, el("span", { "aria-hidden": "true", texto: "✉ " }), "Mail vinculado · ", enlaceMail(a.mail)) : null,
     el("p", { clase: "comunicacion-meta", texto: [a.usuario ? "cargó " + a.usuario : "", a.anulada ? "anulada: «" + a.motivo_anulacion + "»" : ""]
       .filter(Boolean).join(" · ") }),
     zona);
@@ -6429,6 +6564,31 @@ async function formularioComunicacion(opciones, alGuardar) {
   const previo = opciones.existente || null;
   const requiere = el("input", { type: "checkbox", id: id("requiere") });
   if (previo && previo.requiere_respuesta) requiere.checked = true;
+  const urgente = el("input", { type: "checkbox", id: id("urgente") });
+  if (previo && previo.urgente) urgente.checked = true;
+  let mailElegido = null;
+  const zonaMail = el("div", { clase: "mail-elegido" });
+  const pintarMailElegido = () => {
+    vaciar(zonaMail);
+    if (!mailElegido) return;
+    zonaMail.append(el("span", { clase: "filtro-etiqueta" },
+      el("span", { texto: "✉ Vinculada al mail «" + mailElegido.asunto + "»" + (mailElegido.fecha ? " del " + fechaCorta(mailElegido.fecha) : "") }),
+      el("button", { type: "button", clase: "filtro-quitar", "aria-label": "Quitar el mail", texto: "×",
+        onclick: () => { mailElegido = null; pintarMailElegido(); } })));
+  };
+  const elegirMail = previo ? null : el("button", { type: "button", clase: "secundario", texto: "✉ Elegir un mail de Gmail…",
+    onclick: () => abrirDialogoElegirMail({ sap: opciones.sap, textoBoton: "Usar este mail", alElegir: async (mail) => {
+      const poner = (c, valor) => { const campo = document.getElementById(id(c)); if (campo) campo.value = valor; };
+      if (mail.fecha) poner("fecha", mail.fecha);
+      poner("via", "Mail");
+      poner("sentido", mail.sentido);
+      poner("quien", mail.sentido === "ENVIADA" ? mail.para : mail.de);
+      poner("asunto", mail.asunto);
+      poner("detalle", mail.texto);
+      mailElegido = mail;
+      pintarMailElegido();
+      return true;
+    } }) });
   const plazo = entrada(previo ? String(previo.plazo_dias) : "3", { id: id("plazo"), type: "number", min: "0", max: "90", inputmode: "numeric", clase: "entrada-corta" });
   const form = el("form", { clase: "panel formulario componer-comunicacion", novalidate: true, onsubmit: async (e) => {
     e.preventDefault();
@@ -6436,10 +6596,12 @@ async function formularioComunicacion(opciones, alGuardar) {
     const valor = (c) => document.getElementById(id(c)).value;
     const cuerpo = { fecha: valor("fecha"), via: valor("via"), sentido: valor("sentido"), con_quien: valor("quien").trim(),
       asunto: valor("asunto").trim(), detalle: valor("detalle").trim(), requiere_respuesta: requiere.checked,
-      plazo_dias: Number(valor("plazo") || 3), expediente_id: opciones.expediente_id || null, sap: opciones.sap || null };
+      plazo_dias: Number(valor("plazo") || 3), expediente_id: opciones.expediente_id || null, sap: opciones.sap || null,
+      urgente: urgente.checked };
+    if (mailElegido) cuerpo.mail = { uid: mailElegido.uid, message_id: mailElegido.message_id };
     if (!cuerpo.asunto) { mostrarAviso("Escribí el asunto de la comunicación.", "error"); return; }
     if (previo) {
-      const cambios = Object.fromEntries(["fecha", "via", "sentido", "con_quien", "asunto", "detalle", "requiere_respuesta", "plazo_dias"]
+      const cambios = Object.fromEntries(["fecha", "via", "sentido", "con_quien", "asunto", "detalle", "requiere_respuesta", "plazo_dias", "urgente"]
         .map((k) => [k, cuerpo[k]]));
       if (await api("PUT", "/api/comunicaciones/" + previo.id, { version: previo.version, cambios })) {
         mostrarAviso("Comunicación guardada.", "exito");
@@ -6450,6 +6612,7 @@ async function formularioComunicacion(opciones, alGuardar) {
     if (await api("POST", "/api/comunicaciones", cuerpo)) { mostrarAviso("Comunicación registrada.", "exito"); alGuardar(); }
   } },
   el("h4", { texto: previo ? "Editar comunicación" : "Nueva comunicación" }),
+  elegirMail ? el("div", { clase: "acciones" }, elegirMail, zonaMail) : null,
   el("div", { clase: "grilla-comunicacion" },
     campoFormulario(id("fecha"), "Fecha", entrada(previo ? previo.fecha : hoy, { type: "date" })),
     campoFormulario(id("via"), "Vía", selector(previo ? previo.via : "Mail", VIAS_COMUNICACION.map((v) => [v, v]))),
@@ -6463,6 +6626,8 @@ async function formularioComunicacion(opciones, alGuardar) {
   el("div", { clase: "acciones" },
     el("div", { clase: "campo campo-casilla" }, requiere, el("label", { for: id("requiere"), texto: "Queda pendiente de respuesta: recordarme a los" })),
     plazo, el("span", { clase: "texto-suave", texto: "días, en Inicio" })),
+  el("div", { clase: "acciones" },
+    el("div", { clase: "campo campo-casilla" }, urgente, el("label", { for: id("urgente"), texto: "Urgente: va primero y, si queda pendiente, se recuerda en Inicio desde el primer día" }))),
   el("div", { clase: "acciones" }, el("button", { type: "submit", texto: previo ? "Guardar cambios" : "Guardar comunicación" }),
     el("button", { type: "button", clase: "secundario", texto: "Cancelar", onclick: () => form.remove() })));
   return form;
@@ -6476,8 +6641,9 @@ async function panelComunicaciones(contenedor, opciones) {
   else if (opciones.sap) parametros.set("sap", opciones.sap);
   if (opciones.estado) parametros.set("estado", opciones.estado);
   if (opciones.efector && opciones.efector !== "Ambos") parametros.set("efector", opciones.efector);
-  const lista = await api("GET", "/api/comunicaciones?" + parametros.toString());
-  if (!lista) { vaciar(contenedor); return; }
+  const todas = await api("GET", "/api/comunicaciones?" + parametros.toString());
+  if (!todas) { vaciar(contenedor); return; }
+  const lista = opciones.soloUrgentes ? todas.filter((c) => c.urgente && (c.estado === "PENDIENTE" || c.estado === "REGISTRADA")) : todas;
   const recargar = () => { panelComunicaciones(contenedor, opciones); actualizarContadores(); if (opciones.alCambiar) opciones.alCambiar(); };
   const pendientes = lista.filter((c) => c.estado === "PENDIENTE").length;
   const zonaForm = el("div", {});
@@ -6503,12 +6669,14 @@ async function cargarComunicaciones() {
   estado.recargar = cargarComunicaciones;
   const zona = el("div", {});
   document.getElementById("com-nueva").onclick = () => nuevaComunicacionGeneral(zona);
-  const filtros = barraLista([["PENDIENTE", "Sin responder"], ["", "Todas"], ["RESUELTA", "Resueltas"], ["ANULADA", "Anuladas"]],
+  const filtros = barraLista([["PENDIENTE", "Sin responder"], ["URGENTE", "Urgentes"], ["", "Todas"], ["RESUELTA", "Resueltas"], ["ANULADA", "Anuladas"]],
     comEstado.filtro, (valor) => { comEstado.filtro = valor; cargarComunicaciones(); }, null, null, "Filtro de comunicaciones");
   const lista = el("div", {});
   vaciar(contenedor, zona, filtros, lista);
-  panelComunicaciones(lista, { estado: comEstado.filtro, efector: estado.efector, conContexto: true, sinNueva: true,
-    titulo: comEstado.filtro === "PENDIENTE" ? "Sin responder" : "Comunicaciones" });
+  const urgentes = comEstado.filtro === "URGENTE";
+  panelComunicaciones(lista, { estado: urgentes ? "" : comEstado.filtro, soloUrgentes: urgentes, efector: estado.efector,
+    conContexto: true, sinNueva: true,
+    titulo: comEstado.filtro === "PENDIENTE" ? "Sin responder" : urgentes ? "Urgentes abiertas" : "Comunicaciones" });
 }
 
 /** «+ Nueva comunicación» general de un proveedor (sin expediente): primero se elige el proveedor. */

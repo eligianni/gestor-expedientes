@@ -344,6 +344,19 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   centralizadas, por efector). No reclama meses sin validar (calendario y tablero pasan esos meses a «fuera»), no avisa
   que vence ni que se agota, y se marca «Cerrada · consumida» en la lista y la ficha de la OC, el calendario y el tablero
   (`cerrada` en `listar_oc`, `ficha_oc`, `calendario` y `tablero_centralizadas`).
+- Mails de Gmail en comunicaciones (`gestor/correo.py`, solo lectura): `buscar_mails` (carpeta «Todos» por la marca
+  `\All` de LIST, búsqueda `X-GM-RAW` mandada como literal UTF-8, solo encabezados, los 25 más nuevos) y `leer_mail`
+  (uid + Message-ID; `texto_del_mail` saca lo citado; `sentido` ENVIADA si lo mandó la cuenta conectada). Rutas
+  `GET /api/correo/mails[?texto=&sap=]` (sin texto, `consulta_de_direcciones` con `negocio.direcciones_de_proveedor`) y
+  `GET /api/correo/mails/<uid>`. El servidor lee el mail de Gmail (nunca confía en lo que manda el navegador, que solo
+  pasa `mail: {uid, message_id}`) y lo pasa a `crear_comunicacion(datos.mail)` o `negocio.vincular_mail`
+  (`POST /api/comunicaciones/<id>/mails`, suma una actualización Mail al hilo con `estado` opcional). Referencias en la
+  tabla `comunicacion_mail` (`ESQUEMA_SEGUIMIENTO`; `enlace_gmail` = búsqueda `rfc822msgid:`); anular la actualización
+  anula su mail, `desvincular_mail` (`POST /api/comunicaciones/mails/<id>/desvincular`). En `app.js`:
+  `abrirDialogoElegirMail`, `mailsVinculados`, `enlaceMail`. En las pruebas, `correo._fabrica_por_defecto` se reemplaza
+  por un IMAP falso. Urgente: columna `comunicacion.urgente` (sumada a bases viejas por `db.COLUMNAS_AGREGADAS` con
+  ALTER TABLE al arrancar), se edita con `editar_comunicacion`; las urgentes abiertas van primero
+  (`listar_comunicaciones`), vista «Urgentes» y alerta `comunicacion_urgente` desde el primer día si está PENDIENTE.
 - Anotaciones del expediente: solapa «Anotaciones» al lado de «Historial» (`panelAnotaciones` en `app.js`), tabla
   `anotacion` en `db.ESQUEMA_SEGUIMIENTO` (`listar_anotaciones`, `crear_anotacion`, `editar_anotacion` con `resuelta`,
   `anular_anotacion`; `/api/expedientes/<id>/anotaciones`, `/api/anotaciones/<id>[/anular]`). Las importantes abiertas
