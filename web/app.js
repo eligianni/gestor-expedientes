@@ -4717,7 +4717,9 @@ const VISTAS_CALENDARIO = [
   ["finalizadas", "Finalizadas", (f) => f.finalizada],
   ["todas", "Todas", () => true],
 ];
-const calEstado = { vista: "propias" };
+// Filtros del calendario: se eligen en la ventana «Filtros» y quedan a la vista como etiquetas (se sacan con la ×).
+const calEstado = { vista: "propias", filtros: null, proveedores: [], areas: [] };
+const TIPOS_OC_CAL = [["", "Todos"], ["SERVICIO", "Servicio"], ["BIEN", "Bien"], ["PROVISION", "Provisión"]];
 
 function pintarLeyendaCalendario() {
   const leyenda = document.getElementById("leyenda-calendario");
@@ -4731,40 +4733,151 @@ function pintarLeyendaCalendario() {
     el("p", { clase: "nota-pie", texto: "Hacé clic en un mes para abrir su expediente o empezarlo. Pasá el mouse por una referencia para ver qué significa." }));
 }
 
+function filtrosCalendarioPorDefecto() {
+  const anio = new Date().getFullYear();
+  return { desde: anio + "-01", hasta: anio + "-12", proveedor: "", area: "", tipo: "" };
+}
+
 function cargarCalendario() {
-  const anio = document.getElementById("cal-anio");
-  if (!anio.value) anio.value = String(new Date().getFullYear());
+  if (!calEstado.filtros) calEstado.filtros = filtrosCalendarioPorDefecto();
   pintarLeyendaCalendario();
   return pedirCalendario();
+}
+
+/** «ene 2026» de un período AAAA-MM. */
+function mesCorto(periodo) {
+  return MESES[Number(periodo.slice(5, 7)) - 1].slice(0, 3) + " " + periodo.slice(0, 4);
+}
+
+function textoMesesCalendario(f) {
+  if (f.desde.slice(5) === "01" && f.hasta.slice(5) === "12" && f.desde.slice(0, 4) === f.hasta.slice(0, 4)) return "Año " + f.desde.slice(0, 4);
+  return f.desde === f.hasta ? mesCorto(f.desde) : mesCorto(f.desde) + " a " + mesCorto(f.hasta);
+}
+
+/** Fila de arriba del calendario: botón «Filtros» y una etiqueta por filtro aplicado (con × para sacarlo). */
+function pintarFiltrosCalendario() {
+  const f = calEstado.filtros;
+  const defecto = filtrosCalendarioPorDefecto();
+  const etiqueta = (rotulo, valor, quitar) => el("span", { clase: "filtro-etiqueta" },
+    el("span", { clase: "filtro-rotulo", texto: rotulo + ":" }), " " + valor,
+    quitar ? el("button", { type: "button", clase: "filtro-quitar", "aria-label": "Quitar el filtro " + rotulo, title: "Quitar",
+      texto: "×", onclick: () => { quitar(); limpiarAvisos(); pedirCalendario(); } }) : null);
+  const mesesDefecto = f.desde === defecto.desde && f.hasta === defecto.hasta;
+  const etiquetas = [
+    etiqueta("Meses", textoMesesCalendario(f), mesesDefecto ? null : () => { f.desde = defecto.desde; f.hasta = defecto.hasta; }),
+    f.proveedor ? etiqueta("Proveedor", f.proveedor, () => { f.proveedor = ""; }) : null,
+    f.area ? etiqueta("Área", f.area, () => { f.area = ""; }) : null,
+    f.tipo ? etiqueta("Tipo", (TIPOS_OC_CAL.find(([v]) => v === f.tipo) || [, f.tipo])[1], () => { f.tipo = ""; }) : null,
+  ].filter(Boolean);
+  const cantidad = [!mesesDefecto, f.proveedor, f.area, f.tipo].filter(Boolean).length;
+  vaciar(document.getElementById("calendario-filtros"),
+    el("button", { type: "button", clase: "secundario boton-filtros", onclick: abrirDialogoFiltrosCalendario,
+      "aria-haspopup": "dialog" }, "Filtros", cantidad ? el("span", { clase: "vista-cuenta", texto: String(cantidad) }) : null),
+    ...etiquetas,
+    cantidad ? el("button", { type: "button", clase: "enlace filtro-limpiar", texto: "Limpiar filtros",
+      onclick: () => { calEstado.filtros = filtrosCalendarioPorDefecto(); limpiarAvisos(); pedirCalendario(); } }) : null);
+}
+
+/** Ventana «Filtrar el calendario»: meses (desde / hasta, puede cruzar el año), proveedor, área y tipo de OC. */
+function abrirDialogoFiltrosCalendario() {
+  const f = calEstado.filtros;
+  const selectorMes = (id, periodo) => {
+    const s = selector(periodo.slice(5, 7), MESES.map((m, i) => [String(i + 1).padStart(2, "0"), m.slice(0, 1).toUpperCase() + m.slice(1)]));
+    s.id = id;
+    return s;
+  };
+  const anioMes = (id, periodo) => entrada(periodo.slice(0, 4), { id, inputmode: "numeric", clase: "entrada-corta", "aria-label": "Año" });
+  const parMes = (rotulo, clave) => el("div", { clase: "campo" },
+    el("label", { for: "calf-" + clave + "-mes", texto: rotulo }),
+    el("div", { clase: "mes-y-anio" }, selectorMes("calf-" + clave + "-mes", f[clave]), anioMes("calf-" + clave + "-anio", f[clave])));
+  const poner = (desde, hasta) => {
+    for (const [clave, periodo] of [["desde", desde], ["hasta", hasta]]) {
+      dialogo.querySelector("#calf-" + clave + "-mes").value = periodo.slice(5, 7);
+      dialogo.querySelector("#calf-" + clave + "-anio").value = periodo.slice(0, 4);
+    }
+  };
+  const hoy = new Date();
+  const actual = hoy.getFullYear() + "-" + String(hoy.getMonth() + 1).padStart(2, "0");
+  const haceOnce = new Date(hoy.getFullYear(), hoy.getMonth() - 11, 1);
+  const atajo = (texto, desde, hasta) => el("button", { type: "button", clase: "secundario", texto, onclick: () => poner(desde, hasta) });
+  const proveedor = entrada(f.proveedor, { id: "calf-proveedor", autocomplete: "off", list: "calf-proveedores",
+    placeholder: "SAP o parte de la razón social" });
+  const area = selector(f.area, [["", "Todas"], ...calEstado.areas.map((a) => [a, a])]);
+  area.id = "calf-area";
+  const tipo = selector(f.tipo, TIPOS_OC_CAL);
+  tipo.id = "calf-tipo";
+  const aviso = el("p", { clase: "sesion-error", role: "alert", hidden: true });
+  const dialogo = el("dialog", { clase: "dialogo dialogo-filtros", "aria-labelledby": "calf-titulo" },
+    el("form", { clase: "formulario", method: "dialog", novalidate: true },
+      el("div", { clase: "dialogo-encabezado" }, el("h2", { id: "calf-titulo", texto: "Filtrar el calendario" }),
+        el("p", { clase: "texto-suave", texto: "Elegí lo que quieras y tocá «Aplicar filtro». Cada filtro queda como etiqueta arriba del calendario." })),
+      el("fieldset", { clase: "filtro-grupo" }, el("legend", { texto: "Meses que se muestran" }),
+        el("div", { clase: "fila-filtros" }, parMes("Desde", "desde"), parMes("Hasta", "hasta")),
+        el("div", { clase: "acciones atajos-meses" },
+          atajo("Este año", hoy.getFullYear() + "-01", hoy.getFullYear() + "-12"),
+          atajo("Año anterior", (hoy.getFullYear() - 1) + "-01", (hoy.getFullYear() - 1) + "-12"),
+          atajo("Últimos 12 meses", haceOnce.getFullYear() + "-" + String(haceOnce.getMonth() + 1).padStart(2, "0"), actual))),
+      campoFormulario("calf-proveedor", "Proveedor", proveedor, "Por N° SAP o por la razón social (alcanza con una parte)."),
+      el("datalist", { id: "calf-proveedores" }, ...calEstado.proveedores.map((p) => el("option", { value: p }))),
+      campoFormulario("calf-area", "Área a cargo de la OC", area),
+      campoFormulario("calf-tipo", "Tipo de OC", tipo),
+      aviso,
+      el("div", { clase: "dialogo-acciones" },
+        el("button", { type: "submit", value: "aplicar", texto: "Aplicar filtro" }),
+        el("button", { type: "button", clase: "secundario", texto: "Cancelar", onclick: () => dialogo.close() }))));
+  dialogo.querySelector("form").addEventListener("submit", (e) => {
+    const leer = (clave) => {
+      const anio = dialogo.querySelector("#calf-" + clave + "-anio").value.trim();
+      return /^\d{4}$/.test(anio) ? anio + "-" + dialogo.querySelector("#calf-" + clave + "-mes").value : null;
+    };
+    const desde = leer("desde");
+    const hasta = leer("hasta");
+    const error = !desde || !hasta ? "Escribí el año con 4 números." : hasta < desde ? "«Hasta» tiene que ser igual o posterior a «Desde»." : "";
+    if (error) { e.preventDefault(); aviso.textContent = error; aviso.hidden = false; return; }
+    Object.assign(calEstado.filtros, { desde, hasta, proveedor: proveedor.value.trim(), area: area.value, tipo: tipo.value });
+    limpiarAvisos();
+    pedirCalendario();
+  });
+  dialogo.addEventListener("close", () => dialogo.remove());
+  document.body.append(dialogo);
+  dialogo.showModal();
 }
 
 async function pedirCalendario() {
   const contenedor = document.getElementById("calendario-tabla");
   cargando(contenedor);
-  const parametros = new URLSearchParams({ anio: document.getElementById("cal-anio").value.trim() });
-  if (estado.efector !== "Ambos") parametros.set("efector", estado.efector);
-  const tipo = document.getElementById("cal-tipo").value;
-  const sap = document.getElementById("cal-sap").value.trim();
-  if (tipo) parametros.set("tipo", tipo);
-  if (sap) parametros.set("sap", sap);
+  const f = calEstado.filtros;
+  pintarFiltrosCalendario();
+  const filtros = { desde: f.desde, hasta: f.hasta, efector: estado.efector === "Ambos" ? "" : estado.efector,
+    proveedor: f.proveedor, area: f.area, tipo: f.tipo };
+  const parametros = new URLSearchParams(Object.entries(filtros).filter(([, v]) => v));
   const datos = await api("GET", "/api/calendario?" + parametros.toString());
   if (!datos) { vaciar(contenedor); return; }
+  calEstado.areas = datos.areas || [];
+  if (!f.proveedor) calEstado.proveedores = [...new Set(datos.filas.map((x) => x.razon_social))].sort();
+  const rango = textoMesesCalendario(f);
   if (!datos.filas.length) {
-    vaciar(contenedor, el("p", { clase: "texto-suave", texto: "No hay OC vigentes en " + datos.anio + " con esos filtros." }));
+    vaciar(contenedor, el("p", { clase: "texto-suave panel", texto: "No hay OC vigentes en " + rango.toLowerCase() + " con esos filtros." }));
     return;
   }
   const corta = (iso) => (iso ? iso.slice(8, 10) + "/" + iso.slice(5, 7) : "");
+  const variosAnios = datos.meses[0].slice(0, 4) !== datos.meses[datos.meses.length - 1].slice(0, 4);
   const encabezado = el("tr", {}, el("th", { scope: "col", clase: "izq", texto: "OC" }),
-    ...MESES.map((mes) => el("th", { scope: "col", clase: "cal-mes", title: mes + " " + datos.anio,
-      texto: mes.slice(0, 1).toUpperCase() + mes.slice(1, 3) })));
+    ...datos.meses.map((periodo) => {
+      const mes = MESES[Number(periodo.slice(5, 7)) - 1];
+      return el("th", { scope: "col", clase: "cal-mes", title: mes + " " + periodo.slice(0, 4) },
+        mes.slice(0, 1).toUpperCase() + mes.slice(1, 3),
+        variosAnios ? el("span", { clase: "cal-mes-anio", texto: periodo.slice(2, 4) }) : null);
+    }));
   const filas = datos.filas.map((fila) => el("tr", { clase: fila.vence_pronto ? "cal-vence_pronto" : null },
     el("th", { scope: "row", clase: "izq cal-oc", title: fila.razon_social + (fila.objeto ? " — " + fila.objeto : "") },
       el("button", { type: "button", clase: "enlace", texto: "OC " + fila.oc, onclick: () => irAOC(fila.oc) }),
       el("span", { clase: "sec", texto: " · " + fila.razon_social }),
       fila.vence_pronto ? el("span", { clase: "pastilla pastilla-aviso cal-aviso-vence", texto: "! vence " + corta(fila.vig_hasta) }) : null,
       fila.centralizada ? el("span", { clase: "pastilla pastilla-violeta", texto: "Centralizada" }) : null,
-      fila.cerrada ? el("span", { clase: "pastilla pastilla-exito", texto: "Cerrada · consumida" }) : null),
-    ...fila.celdas.map((celda, i) => celdaCalendario(fila, celda, i, datos.anio))));
+      fila.cerrada ? el("span", { clase: "pastilla pastilla-exito", texto: "Cerrada · consumida" }) : null,
+      fila.area && !f.area ? el("span", { clase: "pastilla pastilla-neutra", texto: fila.area }) : null),
+    ...fila.celdas.map((celda) => celdaCalendario(fila, celda))));
   const vistas = VISTAS_CALENDARIO.map(([clave, titulo, filtro]) => [clave,
     titulo || (estado.efector === "Ambos" ? "Propias vigentes" : estado.efector + " vigentes"), datos.filas.filter(filtro).length]);
   const vista = VISTAS_CALENDARIO.find(([clave]) => clave === calEstado.vista) || VISTAS_CALENDARIO[0];
@@ -4772,17 +4885,16 @@ async function pedirCalendario() {
   const filasVisibles = filas.filter((_, i) => vista[2](datos.filas[i]));
   vaciar(contenedor,
     barraLista(vistas, vista[0], (clave) => { calEstado.vista = clave; pedirCalendario(); },
-      cuentaDe(visibles.length, "OC", "OC") + " · " + datos.anio,
-      botonesExporte("calendario", { anio: datos.anio, efector: estado.efector === "Ambos" ? "" : estado.efector, tipo, sap },
-        "del calendario " + datos.anio), "Vistas del calendario"),
+      cuentaDe(visibles.length, "OC", "OC") + " · " + rango,
+      botonesExporte("calendario", filtros, "del calendario"), "Vistas del calendario"),
     filasVisibles.length
       ? el("div", { clase: "tabla-desplazable" },
         el("table", { clase: "calendario tablero-centralizadas" }, el("thead", {}, encabezado), el("tbody", {}, ...filasVisibles)))
       : el("p", { clase: "texto-suave", texto: "No hay OC en esta vista." }));
 }
 
-function celdaCalendario(fila, celda, indice, anio) {
-  const etiqueta = MESES[indice] + " " + anio + ": " + NOMBRE_ESTADO_CAL[celda.estado]
+function celdaCalendario(fila, celda) {
+  const etiqueta = MESES[Number(celda.periodo.slice(5, 7)) - 1] + " " + celda.periodo.slice(0, 4) + ": " + NOMBRE_ESTADO_CAL[celda.estado]
     + (celda.expediente_id ? " (expediente " + celda.expediente_id + ")" : "") + " — OC " + fila.oc;
   const td = el("td", { clase: "celda-tablero cal-celda cal-" + celda.estado, "aria-label": etiqueta, title: etiqueta },
     el("span", { "aria-hidden": "true", texto: celda.letra }));
@@ -4814,7 +4926,7 @@ async function abrirDesdeCalendario(fila, celda) {
 }
 
 function iniciarCalendario() {
-  document.getElementById("calendario-filtros").addEventListener("submit", (e) => { e.preventDefault(); limpiarAvisos(); pedirCalendario(); });
+  // Los filtros se pintan al cargar el calendario (pintarFiltrosCalendario).
 }
 
 // --- Entregas -----------------------------------------------------------------

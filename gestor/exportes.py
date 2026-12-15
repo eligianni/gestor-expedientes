@@ -272,15 +272,20 @@ def exporte_calendario(con, parametros):
     anio = parametros.get("anio") or date.today().year
     efector = parametros.get("efector") or None
     datos = negocio.calendario(con, anio, efector=None if efector == "Ambos" else efector,
-                               tipo=parametros.get("tipo") or None, sap=parametros.get("sap") or None)
-    encabezados = ["OC", "Proveedor", "Objeto"] + [m.capitalize() for m in util.MESES] + ["Por vencer"]
+                               tipo=parametros.get("tipo") or None, sap=parametros.get("sap") or None,
+                               desde=parametros.get("desde") or None, hasta=parametros.get("hasta") or None,
+                               proveedor=parametros.get("proveedor") or None, area=parametros.get("area") or None)
+    un_anio = datos["meses"][0][:4] == datos["meses"][-1][:4] and len(datos["meses"]) == 12
+    meses = [util.MESES[int(p[5:]) - 1].capitalize() + ("" if un_anio else " " + p[:4]) for p in datos["meses"]]
+    encabezados = ["OC", "Proveedor", "Objeto", "Área"] + meses + ["Por vencer"]
     filas = []
     for fila in datos["filas"]:
         celdas = [c["letra"] for c in fila["celdas"]]
-        filas.append([fila["oc"], fila["razon_social"], fila["objeto"] or ""] + celdas
+        filas.append([fila["oc"], fila["razon_social"], fila["objeto"] or "", fila["area"]] + celdas
                      + ["Sí" if fila["vence_pronto"] else ""])
     referencias = ", ".join("%s %s" % (letra, estado.replace("_", " ")) for estado, letra in datos["estados"].items())
-    return "Calendario %d (%s)" % (datos["anio"], referencias), encabezados, filas, ()
+    rango = str(datos["anio"]) if un_anio else "%s a %s" % (datos["desde"], datos["hasta"])
+    return "Calendario %s (%s)" % (rango, referencias), encabezados, filas, ()
 
 
 def exporte_centralizadas(con, parametros):
