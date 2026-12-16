@@ -5180,7 +5180,10 @@ async function abrirEntrega(id) {
         entrega.expedientes.length ? el("a", { clase: "boton", href: "/api/exportes/entrega.xlsx?id=" + entrega.id, download: "",
           texto: "Descargar Excel (IF y datos para SAP)" }) : null,
         abierta && !entrega.expedientes.length ? el("button", { type: "button", clase: "secundario boton-peligro", texto: "Anular entrega",
-          onclick: () => anularEntrega(entrega) }) : null),
+          onclick: () => anularEntrega(entrega) }) : null,
+        puedeDeshacerEnvio(entrega)
+          ? el("button", { type: "button", clase: "boton-sutil boton-sutil-peligro", texto: "Deshacer envío…",
+            onclick: () => abrirDialogoDeshacerEnvio(entrega) }) : null),
       entrega.expedientes.length ? botonesExporte("entrega", { id: entrega.id }, "de la entrega " + entrega.efector + " " + entrega.numero) : null),
   ];
   if (abierta && candidatos.length) partes.push(formularioAgregar(entrega, candidatos));
@@ -5446,6 +5449,55 @@ function tablaFacturaSap(entrega) {
     cuerpo)));
 }
 
+/** En el servidor, deshacer un envío es solo de administradoras; en el modo local lo frena la contraseña especial. */
+function puedeDeshacerEnvio(entrega) {
+  if (entrega.estado !== "ENVIADA" || entrega.anulada) return false;
+  return sesionEstado.modo !== "servidor" || (sesionEstado.usuario || {}).rol === "ADMIN";
+}
+
+/** Deshacer el envío de una entrega: con motivo y la contraseña (la especial en local; la propia en el servidor). */
+function abrirDialogoDeshacerEnvio(entrega) {
+  const anterior = document.getElementById("dialogo-deshacer-envio");
+  if (anterior) anterior.remove();
+  const enServidor = sesionEstado.modo === "servidor";
+  const motivo = el("textarea", { id: "deshacer-motivo", rows: "3" });
+  const clave = el("input", { type: "password", id: "deshacer-clave", autocomplete: enServidor ? "current-password" : "off" });
+  const confirmar = el("button", { type: "button", clase: "boton-peligro-lleno", texto: "Deshacer el envío" });
+  const nombre = entrega.efector + " " + entrega.numero;
+  const dialogo = el("dialog", { id: "dialogo-deshacer-envio", clase: "dialogo dialogo-mediano", "aria-labelledby": "deshacer-titulo" },
+    el("div", { clase: "dialogo-encabezado" },
+      el("h2", { id: "deshacer-titulo", texto: "Deshacer el envío de la entrega " + nombre }),
+      el("p", { clase: "texto-suave", texto: "La entrega vuelve a «Abierta» sin fecha de envío y cada expediente vuelve al estado que "
+        + "tenía antes (los pases que dio el envío se quitan). Queda registrado con el motivo." })),
+    el("div", { clase: "campo campo-ancho" },
+      el("label", { for: "deshacer-motivo", texto: "Motivo (obligatorio)" }), motivo),
+    el("div", { clase: "campo" },
+      el("label", { for: "deshacer-clave", texto: enServidor ? "Tu contraseña" : "Contraseña especial" }), clave,
+      el("p", { clase: "texto-suave", texto: enServidor ? "Solo una administradora puede deshacer un envío."
+        : "La que se definió en Configuración → «Contraseña especial»." })),
+    el("div", { clase: "acciones dialogo-acciones" }, confirmar,
+      el("button", { type: "button", clase: "secundario", texto: "Cancelar", onclick: () => dialogo.close() })));
+  confirmar.addEventListener("click", async () => {
+    const texto = motivo.value.trim();
+    if (!texto) { avisoEnDialogo(dialogo, "Escribí el motivo."); motivo.focus(); return; }
+    if (!clave.value) { avisoEnDialogo(dialogo, "Escribí la contraseña."); clave.focus(); return; }
+    confirmar.disabled = true;
+    estado.recargar = () => { dialogo.close(); abrirEntrega(entrega.id); };
+    const hecha = await api("POST", "/api/entregas/" + entrega.id + "/deshacer-envio",
+      { version: entrega.version, motivo: texto, clave: clave.value });
+    clave.value = "";
+    confirmar.disabled = false;
+    if (!hecha) { avisoEnDialogo(dialogo, ultimoError()); return; }
+    dialogo.close();
+    await abrirEntrega(entrega.id);
+    mostrarAviso("Envío de la entrega " + nombre + " deshecho: vuelve a estar abierta.", "exito");
+  });
+  dialogo.addEventListener("close", () => dialogo.remove());
+  document.body.append(dialogo);
+  dialogo.showModal();
+  motivo.focus();
+}
+
 async function anularEntrega(entrega) {
   limpiarAvisos();
   const motivo = window.prompt("Motivo para anular la entrega " + entrega.efector + " " + entrega.numero
@@ -5602,8 +5654,39 @@ async function cargarConfiguracion() {
         Object.assign({ autocomplete: "off" }, campo.tipo === "entero" ? { inputmode: "numeric", clase: "entrada-corta" } : {})),
       campo.ayuda)),
     el("div", { clase: "acciones" }, el("button", { type: "submit", texto: "Guardar parámetros" })));
-  vaciar(contenedor, pc, copia, panelCorreo(), panelAreas(datos.parametros, datos.versiones), parametros);
+  const especial = await api("GET", "/api/clave-especial");
+  vaciar(contenedor, pc, copia, panelCorreo(), panelAreas(datos.parametros, datos.versiones), parametros,
+    especial ? panelClaveEspecial(especial.configurada) : null);
   pintarEstadoCorreo();
+}
+
+// --- Configuración: contraseña especial (modo local) ---------------------------------------------------------------
+
+/** Contraseña para deshacer el envío de una entrega. Se guarda solo su resumen; para cambiarla hace falta la actual. */
+function panelClaveEspecial(configurada) {
+  const actual = entrada("", { id: "conf-especial-actual", type: "password", autocomplete: "off" });
+  const nueva = entrada("", { id: "conf-especial-nueva", type: "password", autocomplete: "new-password" });
+  const repetida = entrada("", { id: "conf-especial-repetida", type: "password", autocomplete: "new-password" });
+  return el("form", { clase: "panel formulario", id: "conf-especial", novalidate: true, onsubmit: async (e) => {
+    e.preventDefault();
+    limpiarAvisos();
+    if (nueva.value !== repetida.value) { mostrarAviso("Las contraseñas nuevas no coinciden.", "error"); return; }
+    const hecho = await api("PUT", "/api/clave-especial", { actual: actual.value, nueva: nueva.value });
+    actual.value = nueva.value = repetida.value = "";
+    if (!hecho) return;
+    await cargarConfiguracion();
+    mostrarAviso("Contraseña especial guardada.", "exito");
+  } },
+  el("h2", { clase: "titulo-chico", texto: "Contraseña especial (deshacer el envío de una entrega)" }),
+  el("p", { clase: "texto-suave", texto: configurada
+    ? "Ya está definida. Para cambiarla hace falta la actual; si se olvidó, se reemplaza desde la consola de una PC con "
+      + "«python app.py --clave-especial»."
+    : "Todavía no está definida: hasta que la definas, nadie puede deshacer un envío. Elegí una que solo sepas vos." }),
+  el("div", { clase: "grilla-dialogo" },
+    configurada ? campoFormulario("conf-especial-actual", "Contraseña actual", actual) : null,
+    campoFormulario("conf-especial-nueva", "Contraseña nueva", nueva, "Al menos 12 caracteres."),
+    campoFormulario("conf-especial-repetida", "Repetila", repetida)),
+  el("div", { clase: "acciones" }, el("button", { type: "submit", texto: configurada ? "Cambiar contraseña" : "Definir contraseña" })));
 }
 
 // --- Configuración: correo (Gmail) de esta PC ----------------------------------------------------------------

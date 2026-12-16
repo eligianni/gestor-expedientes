@@ -13,6 +13,7 @@ Todo desde la raíz del proyecto, en Git Bash.
 | Arrancar | `python app.py` — abre http://127.0.0.1:8765 (si está ocupado, 8766..8775) |
 | Arrancar sin navegador | `python app.py --no-browser --port 8765` |
 | Modo servidor | con `servidor.json` (`"modo": "servidor"`): `python app.py` (HTTPS, usuarios); `--crear-usuario`, `--crear-certificado NOMBRE IP` — ver `docs/SERVIDOR.md` |
+| Clave especial | `python app.py --clave-especial` — define o reemplaza la contraseña para deshacer envíos (modo local) |
 | Prueba de humo | `python app.py --check` — levanta, pide `/api/salud`, imprime el JSON y sale 0 |
 | Formato / lint | `python -m compileall -q app.py gestor tests` |
 | Test de un módulo | `python -W error::DeprecationWarning -m unittest tests.test_<modulo> -v` |
@@ -321,7 +322,7 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   FIRMADO) → cierre (constancia de contabilización + pase → COMPLETO). Todo por `POST /api/expedientes/<id>/tramite`
   (`negocio.tramitar`, marcas con fecha en `datos.tramite`) y `GET .../tramite` (`negocio.textos_del_tramite`, no falla:
   `<clave>_error`). Correctivo, eventual y centralizada siguen con su asistente. La entrega acepta FIRMADO o COMPLETO
-  (`ESTADOS_PARA_ENTREGA`). Enviar la entrega da el pase: pide todos los IF de cada expediente (`faltan_if`, 422 si no) y los que no lo tenían quedan con `tramite.pase` = fecha de envío (`enviar_entrega`; en las enviadas antes, `tramitacion_entrega` muestra esa fecha). Los parámetros nuevos se siembran con
+  (`ESTADOS_PARA_ENTREGA`). Enviar la entrega da el pase: pide todos los IF de cada expediente (`faltan_if`, 422 si no) y los que no lo tenían quedan con `tramite.pase` = fecha de envío (`enviar_entrega`; en las enviadas antes, `tramitacion_entrega` muestra esa fecha). Deshacer el envío (`POST /api/entregas/<id>/deshacer-envio`, «Deshacer envío…» en la entrega enviada, `abrirDialogoDeshacerEnvio`) pide motivo y contraseña: `auth.confirmar_permiso_especial` (en el servidor, solo ADMIN y con su propia contraseña; en local, la clave especial de la tabla `clave_especial`, que se define en Configuración `PUT /api/clave-especial` —cambiarla pide la actual— o se reemplaza con `python app.py --clave-especial`; 5 fallidos en 15 min bloquean, registrados en `acceso`). `negocio.deshacer_envio` vuelve la entrega a ABIERTA y cada expediente al estado de antes (historial DESHACER_ENVIO); quita solo el pase que dio el envío (`pase_por_envio` en el historial). El historial de cambios (`evento`) guarda `clave_hash` como «(oculta)» (`db._sin_secretos`). Los parámetros nuevos se siembran con
   `negocio.PARAMETROS_POR_DEFECTO` al arrancar (no se toca `config.json`).
 - Carpeta de la documentación: `datos.carpeta` del expediente (`negocio.guardar_carpeta`, `PUT .../carpeta`; saca las
   comillas de «Copiar como ruta»). «Abrir carpeta» → `POST .../carpeta/abrir`: `negocio.carpeta_para_abrir` (422 si no

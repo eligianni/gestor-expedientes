@@ -275,6 +275,7 @@ def accesos(h, m, cuerpo):
 NO_EN_SERVIDOR = {
     ("POST", "/api/apagar"): "El servidor no se apaga desde el navegador (lo hace Sistemas o la administradora en esa PC).",
     ("PUT", "/api/config-local"): "La ubicación de la base del servidor se cambia en el servidor (servidor.json).",
+    ("PUT", "/api/clave-especial"): "En el servidor, deshacer un envío pide tu propia contraseña de administradora.",
 }
 _ABRIR_CARPETA = re.compile(r"/api/expedientes/\d+/carpeta/abrir")
 
@@ -789,6 +790,31 @@ def entrega_enviar(h, m, cuerpo):
     return 200, _ok(negocio.enviar_entrega(h.conexion(), m.group("id"), datos.get("version"), datos.get("fecha")))
 
 
+def entrega_deshacer_envio(h, m, cuerpo):
+    """Deshacer el envío pide la contraseña (la de la administradora en el servidor; la especial en el modo local)."""
+    datos = leer_json(h, cuerpo)
+    try:
+        auth.confirmar_permiso_especial(h.conexion(), h.usuario, datos.get("clave"), h.ip)
+    except auth.ErrorAcceso as error:
+        raise ErrorHTTP(403, "sin_permiso", str(error)) from None
+    return 200, _ok(negocio.deshacer_envio(h.conexion(), m.group("id"), datos.get("version"), datos.get("motivo")))
+
+
+def clave_especial_ver(h, m, cuerpo):
+    return 200, _ok({"modo": h.server.modo, "configurada": auth.hay_clave_especial(h.conexion())})
+
+
+def clave_especial_guardar(h, m, cuerpo):
+    datos = leer_json(h, cuerpo)
+    try:
+        auth.guardar_clave_especial(h.conexion(), datos.get("nueva"), datos.get("actual") or "", ip=h.ip)
+    except auth.ErrorUsuario as error:
+        raise validacion(str(error)) from None
+    except auth.ErrorAcceso as error:
+        raise ErrorHTTP(403, "sin_permiso", str(error)) from None
+    return 200, _ok({"modo": h.server.modo, "configurada": True})
+
+
 def comunicaciones_listar(h, m, cuerpo):
     q = _consulta(h)
     return 200, _ok(negocio.listar_comunicaciones(h.conexion(), expediente_id=q.get("expediente") or None, sap=q.get("sap") or None,
@@ -1245,6 +1271,9 @@ RUTAS = [
     ("POST", re.compile(r"/api/entregas/(?P<id>\d+)/asignar"), entrega_asignar),
     ("POST", re.compile(r"/api/entregas/(?P<id>\d+)/quitar"), entrega_quitar),
     ("POST", re.compile(r"/api/entregas/(?P<id>\d+)/enviar"), entrega_enviar),
+    ("POST", re.compile(r"/api/entregas/(?P<id>\d+)/deshacer-envio"), entrega_deshacer_envio),
+    ("GET", re.compile(r"/api/clave-especial"), clave_especial_ver),
+    ("PUT", re.compile(r"/api/clave-especial"), clave_especial_guardar),
     ("POST", re.compile(r"/api/entregas/(?P<id>\d+)/anular"), entrega_anular),
     ("GET", re.compile(r"/api/comunicaciones"), comunicaciones_listar),
     ("POST", re.compile(r"/api/comunicaciones"), comunicacion_crear),

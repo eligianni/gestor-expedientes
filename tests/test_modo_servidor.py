@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 from gestor import auth, config, db, negocio, server
+from tests import datos_prueba
 from tests.ayudas import CasoConEntorno
 
 
@@ -350,3 +351,19 @@ class PruebaModoLocal(CasoConEntorno):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PruebaDeshacerEnvioServidor(CasoServidor):
+
+    def test_solo_la_administradora_con_su_contrasena(self):
+        _, entrega = datos_prueba.entrega_enviada(self.con)
+        ruta = "/api/entregas/%d/deshacer-envio" % entrega["id"]
+        cuerpo = {"version": entrega["version"], "motivo": "Error", "clave": "pase-de-carla-456"}
+        conta = self.ingresar("conta", "pase-de-carla-456")
+        self.assertEqual(conta.pedir("POST", ruta, cuerpo)[0], 403)
+        admin = self.ingresar("admin", "pase-de-ana-1234")
+        self.assertEqual(admin.pedir("PUT", "/api/clave-especial", {"nueva": "clave-especial-de-eli"})[0], 403)
+        self.assertEqual(admin.pedir("POST", ruta, dict(cuerpo, clave="no-es-la-de-ana"))[0], 403)
+        estado, datos = admin.pedir("POST", ruta, dict(cuerpo, clave="pase-de-ana-1234"))
+        self.assertEqual(estado, 200, datos)
+        self.assertEqual(datos["datos"]["estado"], "ABIERTA")

@@ -1,5 +1,5 @@
 """Entry point del gestor de expedientes: python app.py [--no-browser] [--port N] [--check]
-[--crear-usuario] [--crear-certificado NOMBRE_O_IP ...].
+[--crear-usuario] [--clave-especial] [--crear-certificado NOMBRE_O_IP ...].
 
 Con servidor.json al lado del config.json (y "modo": "servidor") arranca como servidor de la red interna, con HTTPS,
 usuarios y permisos (ver docs/SERVIDOR.md)."""
@@ -94,6 +94,28 @@ def _crear_usuario(cfg):
     return 0
 
 
+def _clave_especial(cfg):
+    """Define o reemplaza (si se olvidó) la contraseña especial para deshacer envíos: solo desde la consola de esta PC."""
+    ruta_base = config.ruta(cfg, "base_datos")
+    db.inicializar(ruta_base, dict(negocio.PARAMETROS_POR_DEFECTO, **cfg["parametros_iniciales"]))
+    con = db.conectar(ruta_base)
+    try:
+        clave = getpass.getpass("Contraseña especial para deshacer envíos (al menos %d caracteres, no se ve al escribir): "
+                                % auth.LARGO_MINIMO_CLAVE)
+        if getpass.getpass("Repetila: ") != clave:
+            print("Las contraseñas no coinciden.", file=sys.stderr)
+            return 1
+        try:
+            auth.guardar_clave_especial(con, clave, actual=False, ip="consola")
+        except auth.ErrorUsuario as error:
+            print(str(error), file=sys.stderr)
+            return 1
+    finally:
+        con.close()
+    print("Listo: contraseña especial guardada.")
+    return 0
+
+
 def _buscar_openssl():
     encontrado = shutil.which("openssl")
     if encontrado:
@@ -182,6 +204,8 @@ def main(argv=None):
     parser.add_argument("--port", type=int, help="usar solo este puerto")
     parser.add_argument("--check", action="store_true", help="prueba de humo: levanta, pide /api/salud y sale")
     parser.add_argument("--crear-usuario", action="store_true", help="modo servidor: dar de alta un usuario desde la consola")
+    parser.add_argument("--clave-especial", action="store_true",
+                        help="definir o reemplazar la contraseña especial para deshacer el envío de una entrega")
     parser.add_argument("--crear-certificado", nargs="+", metavar="NOMBRE_O_IP",
                         help="modo servidor: crear el certificado HTTPS para estos nombres o IP del servidor")
     args = parser.parse_args(argv)
@@ -202,6 +226,8 @@ def main(argv=None):
         return _check(cfg)
     if args.crear_usuario:
         return _crear_usuario(cfg)
+    if args.clave_especial:
+        return _clave_especial(cfg)
     if args.crear_certificado:
         return _crear_certificado(cfg, args.crear_certificado)
     if conf_servidor is not None:
