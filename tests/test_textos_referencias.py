@@ -31,7 +31,7 @@ REFERENCIAS_EFIA = [
     "08-26 - FC 0003B00031812 - GRUPO EFIA S.R.L.",
     "08-26 - CARGA EN SII - GRUPO EFIA S.R.L.",
     "08-26 - RTO 00001-00029461 - GRUPO EFIA S.R.L.",
-    "08-26 - CERTIFICADO DE VALIDACIÓN - GRUPO EFIA S.R.L.",
+    "HBI - 08-26 - CERTIFICADO DE VALIDACIÓN - GRUPO EFIA S.R.L.",
     "08-26 - HOJA DE ENTRADA - GRUPO EFIA S.R.L.",
     "AUTORIZACIÓN DE PAGO FC N° 0003B00031812, GRUPO EFIA S.R.L. - 08-26",
     "08-26 - CONSTANCIA DE CONTABILIZACIÓN - GRUPO EFIA S.R.L.",
@@ -83,7 +83,8 @@ class PruebaReferencias(unittest.TestCase):
 
     def test_referencia_del_cv_sin_factura(self):
         # El certificado de validación se arma antes de tener la factura y la carga en el SII.
-        self.assertEqual(textos.referencia_cv(_ctx(factura="")), "08-26 - CERTIFICADO DE VALIDACIÓN - GRUPO EFIA S.R.L.")
+        # Lleva siempre el efector adelante (HBI o CASPH).
+        self.assertEqual(textos.referencia_cv(_ctx(factura="")), "HBI - 08-26 - CERTIFICADO DE VALIDACIÓN - GRUPO EFIA S.R.L.")
         self.assertEqual(textos.referencia_cv(_ctx(efector="CASPH", factura=None)),
                          "CASPH - 08-26 - CERTIFICADO DE VALIDACIÓN - GRUPO EFIA S.R.L.")
         with self.assertRaises(textos.TextoIncompleto):

@@ -247,7 +247,7 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
 - Certificado de validación: en bienes, vigencia «-» y «Entrega» Total (este remito entrega toda la OC) o Parcial;
   «Fecha de Entrega» = fin del período en servicios (octubre → 31/10; 9/10 al 8/11 → 8/11);
   en bienes, la fecha de firma del remito si la tiene, si no la del remito (con varios remitos, una sola: la última en que se entregó ese renglón). Lleva todos los renglones (cantidad y fecha «-» si no hubo entrega, `negocio.SIN_ENTREGA_CV`), cantidad de la OC sin unidad, objeto con
-  mayúscula inicial y la celda de la fecha ensanchada (`docx_gen._ensanchar_fecha`, sin tocar la plantilla). No necesita factura ni SII (`textos.referencia_cv`, solo razón y período). Botón en el paso 2
+  mayúscula inicial y la celda de la fecha ensanchada (`docx_gen._ensanchar_fecha`, sin tocar la plantilla). No necesita factura ni SII (`textos.referencia_cv`, solo razón y período; lleva siempre el efector adelante, «HBI - » o «CASPH - », `_prefijo_cv`). Botón en el paso 2
   y en el 5 (`botonCertificado`): primero `GET .../cv/verificar` (422 con lo que falta) y después baja `cv.docx`.
 - Subrenglones (1-10, 1-20…): sin columna propia, en `renglon.crudo["_subrenglones"]` (`negocio.subrenglones_de`); se
   guardan al crear/aplicar desde el PDF (`subrenglones: {pos: [...]}`; al reaplicar se conserva la descripción editada),
@@ -284,8 +284,8 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   (`POST .../comunes/convertir`; los que tienen factura o están avanzados quedan para anular). Al convertir, la OC queda
   con `centralizada = 1` (así aparece en el tablero).
 - Entregas: clic en la fila abre la tramitación de la entrega (pantalla, no ventana: `abrirEntrega` en `#entrega-detalle`,
-  `GET /api/entregas/<id>/tramitacion` → `negocio.tramitacion_entrega`) con dos solapas: «Expedientes» (IF por fila con
-  el lápiz → `editorIf`, acción `gde_fila` de `negocio.tramitar`, que con la autorización pasa a FIRMADO; casilla de pase
+  `GET /api/entregas/<id>/tramitacion` → `negocio.tramitacion_entrega`) con dos solapas: «Expedientes» (acordeón `tablaIfEntrega`: la fila resume N°, proveedor y SAP,
+  factura, importe, EX, estado y pase; al abrirla `detalleIf` muestra los N° GDE en tarjetas y «Editar N° GDE» → `editorIf`, acción `gde_fila` de `negocio.tramitar`, que con la autorización pasa a FIRMADO; casilla de pase
   → `pase`/`sin_pase`, habilitada solo sin `faltan_if`) y «Factura (SAP)» (datos de `textos.factura_sap` para copiar,
   N° de documento de compras → `factura_doc` = PRELIMINAR, con el contable opcional en `documento_contable` →
   `factura_sap_doc_contable`; botón → `factura_estado` DEFINITIVA, en `datos.tramite`). Se agrega todo
@@ -304,8 +304,11 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   `{"totales": [...], "sin_miles": [...]}`; IMPORTE SAP con formato 0.00). La hoja «Factura SAP» sigue la planilla de carga en SAP, en este
   orden: OC, BP (2), VIA DE PAGO (5), PROVEEDOR (razón social), N° PROVEEDOR, FECHA DOC, N° FACTURA, FECHA CONTAB.,
   IMPORTE SAP (`9905840.00`), TXT DATOS BÁSICOS, ASIGNACIÓN/OC, TXT CABECERA en dos columnas (ceros | después), TIPO DOC
-  (siempre KE), DIVISION (9900), EE, DOC COMPRAS y DOC CONTABLE; el paso 8 y «Datos para SAP» de la entrega muestran lo
-  mismo en ese orden (`tablaDatosSap`). En las planillas el EX va con tres espacios entre los guiones del medio
+  (siempre KE), DIVISION (9900), EE, DOC COMPRAS y DOC CONTABLE; «Datos para SAP» de la entrega muestra lo
+  mismo en ese orden (`tablaDatosSap`). El paso «7. Factura en SAP» del trámite va en solapas con el orden de la MIRO
+  (`pintarPasoFacturaSap`, `SOLAPAS_FACTURA_SAP`, `tablaSap`): Datos básicos (fecha factura, referencia = N° FC, fecha
+  contab., importe, texto, pedido) → Pago (NT60, vía 5, bloqueo 2) → Detalle (KE, 9900, asignación, cabecera con ceros,
+  EX) → Al guardar (doc. compras y contable con la acción `factura_doc`, que marca `factura_sap`; texto cabecera definitivo). En las planillas el EX va con tres espacios entre los guiones del medio
   (`exportes.ex_planilla`, `exPlanilla`: «EX-2025-113999771-   -INSSJP-GESP#INSSJP»). En la entrega, Excel y NUMERACIÓN el N° de factura va tal cual la FC
   (`negocio.numero_factura_tal_cual` / `numero_factura_de`, punto de venta de 5 dígitos incluido), no la columna
   normalizada a 4. La tabla de IF de la entrega tiene «IF OC» (`if_oc`: `gde.oc_pdf` o el `gde_pdf_oc` de la OC).
@@ -318,7 +321,7 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   FIRMADO) → cierre (constancia de contabilización + pase → COMPLETO). Todo por `POST /api/expedientes/<id>/tramite`
   (`negocio.tramitar`, marcas con fecha en `datos.tramite`) y `GET .../tramite` (`negocio.textos_del_tramite`, no falla:
   `<clave>_error`). Correctivo, eventual y centralizada siguen con su asistente. La entrega acepta FIRMADO o COMPLETO
-  (`ESTADOS_PARA_ENTREGA`) y se envía cuando todos tienen el pase. Los parámetros nuevos se siembran con
+  (`ESTADOS_PARA_ENTREGA`). Enviar la entrega da el pase: pide todos los IF de cada expediente (`faltan_if`, 422 si no) y los que no lo tenían quedan con `tramite.pase` = fecha de envío (`enviar_entrega`; en las enviadas antes, `tramitacion_entrega` muestra esa fecha). Los parámetros nuevos se siembran con
   `negocio.PARAMETROS_POR_DEFECTO` al arrancar (no se toca `config.json`).
 - Carpeta de la documentación: `datos.carpeta` del expediente (`negocio.guardar_carpeta`, `PUT .../carpeta`; saca las
   comillas de «Copiar como ruta»). «Abrir carpeta» → `POST .../carpeta/abrir`: `negocio.carpeta_para_abrir` (422 si no

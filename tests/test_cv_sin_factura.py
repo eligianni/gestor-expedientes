@@ -24,7 +24,7 @@ class PruebaCvSinFactura(ayudas.CasoConServidor):
         self.servidor.put(ruta, {"version": exp["version"], "cambios": {"datos": {"remitos": remitos}}})
         resp = self.servidor.get(ruta + "/cv/verificar")
         self.assertEqual(resp.estado, 200, resp.texto())
-        self.assertEqual(resp.json()["datos"]["archivo"], "08-26 - CERTIFICADO DE VALIDACIÓN - GRUPO EFIA S.R.L..docx")
+        self.assertEqual(resp.json()["datos"]["archivo"], "HBI - 08-26 - CERTIFICADO DE VALIDACIÓN - GRUPO EFIA S.R.L..docx")
         docx = self.servidor.get(ruta + "/cv.docx")
         self.assertEqual(docx.estado, 200)
         self.assertTrue(docx.cuerpo.startswith(b"PK"))
