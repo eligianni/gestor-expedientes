@@ -391,7 +391,7 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   `POST /api/expedientes/<id>/anular`; queda ANULADO y deja de contar para consumo y controles.
 - Consumo a mano: meses ya facturados sin remitos → `datos.consumo_manual` del expediente
   (`negocio.guardar_consumo_manual`, `PUT /api/expedientes/<id>/consumo-manual`); `cantidades_del_expediente` lo usa solo
-  si los remitos no tienen cantidades. La ficha de la OC muestra el consumo como tabla (renglón × período).
+  si los remitos no tienen cantidades. La ficha de la OC tiene una sola tabla «Renglones y consumo» (`pintarConsumoOC` con los renglones de la ficha: renglón × período, precio unitario con el importe del renglón en un globito `.con-globo`, código/desglose/SAP/reparto en `detallesRenglon`, subrenglones debajo y el lápiz → `editarRenglon`); ya no hay tabla «Renglones» aparte.
 - Editar una OC: lápiz (`botonLapiz`) en la ficha (la lista ya no tiene botones en las filas) → ventana `abrirDialogoEditarOC` (campos de
   `CAMPOS_OC_FORM`, `PUT /api/oc/<n>`); la confirmación se muestra dentro de la ventana y la ficha queda en lectura
   (`resumenDatosOC`). Buscar cierra la ficha abierta. La leyenda del CV solo se muestra en centralizadas.

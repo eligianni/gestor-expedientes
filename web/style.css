@@ -975,3 +975,11 @@ body.rol-consulta .menu button[data-pantalla="pantalla-importar"] { display: non
 .atajos-meses { margin-top: 8px; }
 .atajos-meses button { min-height: 36px; padding: 4px 12px; font-size: 13px; }
 .cal-mes-anio { display: block; font-size: 10.5px; color: var(--texto-tenue); font-weight: 500; }
+
+/* --- Renglones y consumo de la OC: precio unitario con el importe del renglón en un globito --- */
+.con-globo { position: relative; cursor: help; border-bottom: 1px dotted var(--borde-control); }
+.con-globo::after { content: attr(data-globo); position: absolute; bottom: calc(100% + 6px); right: 0; z-index: 5;
+  padding: 3px 8px; border-radius: 6px; background: var(--texto); color: var(--primario-texto); font-size: 12px;
+  font-weight: 500; white-space: nowrap; pointer-events: none; visibility: hidden; }
+.con-globo:hover::after, .con-globo:focus-visible::after { visibility: visible; }
+.detalle-renglon { display: block; margin-top: 2px; font-size: 12px; color: var(--texto-suave); }

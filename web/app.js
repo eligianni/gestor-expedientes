@@ -944,45 +944,6 @@ function pintarFichaOC(ficha) {
   const ocCompleta = Object.assign({}, oc, { pdf_cargado: Boolean(ficha.pdf_oc), renglones_otro_centro: 0 });
   const faltan = faltantesOC(ocCompleta);
 
-  const filasRenglones = renglones.map((r) => el("tr", { clase: r.otro_centro ? "fila-otro-centro" : null },
-    el("td", { clase: "numero", texto: r.pos }),
-    el("td", { clase: "izq" }, (r.codigo ? r.codigo + " · " : "") + r.descripcion, r.otro_centro || r.central ? " " : null, marcaOtroCentro(r)),
-    el("td", { clase: "numero", texto: r.cantidad + (r.unidad ? " " + r.unidad : "") }),
-    el("td", { clase: "numero", texto: formatoPesos(r.precio_centavos) }),
-    el("td", { clase: "numero", texto: formatoPesos(r.importe_centavos) }),
-    el("td", { texto: r.desglose_cantidad ? r.desglose_cantidad + " " + r.desglose_unidad + " × $ " + formatoPesos(r.desglose_precio_centavos)
-      : (r.revisar_desglose ? "Revisar desglose" : "—") }),
-    el("td", { clase: "numero", texto: r.sap_entregado + " / " + r.sap_por_entregar + (r.exceso_sap ? " (exceso)" : "") }),
-    el("td", {}, el("button", { type: "button", clase: "secundario", texto: "Editar",
-      "aria-label": "Editar el renglón " + r.pos, onclick: () => editarRenglon(r) }))));
-  // Cada renglón con subrenglones (1-10, 1-20…) los muestra debajo: son los que van en el certificado.
-  const filasConSub = [];
-  renglones.forEach((r, k) => {
-    filasConSub.push(filasRenglones[k]);
-    for (const sub of r.subrenglones || []) {
-      filasConSub.push(el("tr", { clase: "fila-subrenglon" },
-        el("td", { clase: "numero sin-corte", texto: r.pos + "-" + sub.pos }),
-        el("td", { clase: "izq", texto: sub.descripcion || "" }),
-        el("td", { clase: "numero", texto: textoCantidad(sub.cantidad) + (sub.unidad ? " " + sub.unidad : "") }),
-        el("td", { clase: "numero", texto: sub.precio_centavos ? formatoPesos(sub.precio_centavos) : "" }),
-        el("td", {}), el("td", {}), el("td", {}), el("td", {}), oc.centralizada ? el("td", {}) : null));
-    }
-  });
-  const encabezadosRenglones = ["Pos.", "Descripción", "Cantidad", "Precio $", "Importe $", "Desglose",
-    "Entregado / por entregar (SAP)", ""];
-  if (oc.centralizada) {
-    // Reparto por efector: cuánto de cada renglón valida HBI y cuánto CASPH (se carga en «Editar» del renglón).
-    encabezadosRenglones.splice(7, 0, "HBI / CASPH");
-    renglones.forEach((r, k) => {
-      const reparto = r.por_efector || {};
-      const texto = Object.keys(reparto).length
-        ? ["HBI", "CASPH"].filter((e) => reparto[e] !== undefined).map((e) => e + " " + textoCantidad(reparto[e])).join(" · ")
-        : "Sin repartir";
-      filasRenglones[k].insertBefore(el("td", { clase: "sin-corte" + (Object.keys(reparto).length ? "" : " texto-suave"), texto }),
-        filasRenglones[k].lastElementChild);
-    });
-  }
-
   const central = Boolean(oc.centralizada);
   const efectores = oc.efectores && oc.efectores.length ? oc.efectores : [oc.efector];
   const titulo = faltan.length ? "Primero cargá " + faltan.join(" y ") + "." : null;
@@ -1018,21 +979,12 @@ function pintarFichaOC(ficha) {
     cabecera,
     pendiente,
     resumenDatosOC(oc, ficha.pdf_oc, ficha),
-    el("h3", { texto: "Renglones" }),
-    el("div", { clase: "tabla-desplazable" }, el("table", {},
-      el("thead", {}, el("tr", {}, ...encabezadosRenglones.map((t) => el("th", { scope: "col", clase: claseColumna(t), texto: t })))),
-      el("tbody", {}, ...filasConSub))),
-    el("div", { id: "oc-renglon-edicion" }),
   ];
-  if (oc.origen === "MANUAL") {
-    partes.push(el("div", { clase: "acciones" },
-      el("button", { type: "button", clase: "secundario", texto: "Agregar renglón", onclick: () => editarRenglon(null) })));
-  }
   // Consumo: en una centralizada que validan los dos efectores, una tabla por efector (cada uno con su cantidad).
   const porEfector = central && efectores.length > 1;
   const consumos = porEfector ? efectores.map((ef) => [ef, el("div", { id: "oc-consumo-" + ef })]) : [[null, consumo]];
   partes.push(
-    el("h3", { texto: "Consumo de la OC" }),
+    el("h3", { texto: "Renglones y consumo" }),
     el("div", { clase: "acciones" },
       el("button", { type: "button", clase: "secundario", texto: "Cargar consumo a mano", disabled: !editables.length,
         title: editables.length ? "Para los meses facturados que no tienen remitos cargados"
@@ -1043,6 +995,12 @@ function pintarFichaOC(ficha) {
     if (ef) partes.push(el("h4", { texto: "Consumo " + ef }), botonesExporte("consumo-oc", { oc: oc.numero, efector: ef },
       "del consumo de " + ef + " de la OC " + oc.numero));
     partes.push(destino);
+  }
+  // Edición de un renglón (lápiz de cada fila del consumo) y, en las OC cargadas a mano, «Agregar renglón».
+  partes.push(el("div", { id: "oc-renglon-edicion" }));
+  if (oc.origen === "MANUAL") {
+    partes.push(el("div", { clase: "acciones" },
+      el("button", { type: "button", clase: "secundario", texto: "Agregar renglón", onclick: () => editarRenglon(null) })));
   }
   partes.push(el("h3", { texto: central ? "Validaciones de esta OC" : "Expedientes de esta OC" }));
   const origenConsumo = (x) => (x.consumo_remitos ? "De los remitos"
@@ -1056,7 +1014,7 @@ function pintarFichaOC(ficha) {
   notarLugar();
   const bandeja = document.getElementById("oc-correo");
   if (bandeja) bandeja.hidden = true;
-  for (const [ef, destino] of consumos) pintarConsumoOC(oc.numero, destino, ef);
+  for (const [ef, destino] of consumos) pintarConsumoOC(oc.numero, destino, ef, renglones, central);
 }
 
 // Estados en los que el expediente ya está terminado: se puede ver, no tramitar.
@@ -1112,22 +1070,56 @@ function textoPeriodo(periodo) {
   return periodo === "sin_periodo" ? "Sin período" : periodo;
 }
 
-/** Tabla de consumo: renglón × período, con total, saldo y % consumido. */
-async function pintarConsumoOC(numero, destino, efector) {
+/** Precio unitario con un globito (al pasar el cursor o con el foco) que muestra el importe del renglón, arriba,
+ * sin tapar el precio. */
+function precioConImporte(precio, importe) {
+  if (precio === null || precio === undefined) return "—";
+  if (importe === null || importe === undefined) return formatoPesos(precio);
+  return el("span", { clase: "con-globo", tabindex: "0", "data-globo": "Importe del renglón: $ " + formatoPesos(importe) },
+    formatoPesos(precio), el("span", { clase: "solo-lectores", texto: " (importe del renglón: $ " + formatoPesos(importe) + ")" }));
+}
+
+/** Lo que antes estaba en la tabla «Renglones» y no es consumo: código, desglose, entregas en SAP y reparto por efector. */
+function detallesRenglon(r, central) {
+  const partes = [];
+  if (r.codigo) partes.push("Cód. " + r.codigo);
+  if (r.desglose_cantidad) partes.push(r.desglose_cantidad + " " + r.desglose_unidad + " × $ " + formatoPesos(r.desglose_precio_centavos));
+  else if (r.revisar_desglose) partes.push("Revisar desglose");
+  if (r.sap_entregado !== undefined && r.sap_entregado !== null && (Number(r.sap_entregado) || r.exceso_sap)) {
+    partes.push("SAP: entregado " + r.sap_entregado + " / por entregar " + r.sap_por_entregar + (r.exceso_sap ? " (exceso)" : ""));
+  }
+  if (central) {
+    const reparto = r.por_efector || {};
+    partes.push(Object.keys(reparto).length
+      ? ["HBI", "CASPH"].filter((e) => reparto[e] !== undefined).map((e) => e + " " + textoCantidad(reparto[e])).join(" · ")
+      : "Sin repartir entre HBI y CASPH");
+  }
+  return partes.length ? el("span", { clase: "detalle-renglon", texto: partes.join(" · ") }) : null;
+}
+
+/** Renglones y consumo: renglón × período, con precio unitario, total, saldo, % consumido y el lápiz para editar el
+ * renglón (`renglones` son los de la ficha, con precio, importe, desglose y subrenglones). */
+async function pintarConsumoOC(numero, destino, efector, renglones, central) {
   cargando(destino);
   const consumo = await api("GET", "/api/oc/" + encodeURIComponent(numero) + "/consumo" + (efector ? "?efector=" + efector : ""));
   if (!consumo) { vaciar(destino); return; }
   const { periodos, filas } = consumo.grilla;
   const porPos = Object.fromEntries(consumo.renglones.map((r) => [r.pos, r]));
+  const deLaFicha = Object.fromEntries((renglones || []).map((r) => [String(r.pos), r]));
   if (!filas.length) { vaciar(destino, el("p", { clase: "texto-suave", texto: "La OC no tiene renglones." })); return; }
-  const encabezados = ["Rgl.", "Descripción", "Cantidad OC", ...periodos.map(textoPeriodo), "Total consumido", "Saldo", "%"];
-  const cuerpo = filas.map((f) => {
+  const encabezados = ["Rgl.", "Descripción", "Cantidad OC", "Precio unit. $", ...periodos.map(textoPeriodo), "Total consumido",
+    "Saldo", "%", ""];
+  const cuerpo = [];
+  filas.forEach((f) => {
     const r = porPos[f.pos] || {};
+    const rf = deLaFicha[String(f.pos)] || null;
     const total = Number(r.validado || 0);
-    return el("tr", { clase: f.agotado ? "fila-agotada" : (f.por_agotarse ? "fila-por-agotarse" : null) },
+    cuerpo.push(el("tr", { clase: f.agotado ? "fila-agotada" : (f.por_agotarse ? "fila-por-agotarse" : (rf && rf.otro_centro ? "fila-otro-centro" : null)) },
       el("td", { clase: "numero", texto: f.pos }),
-      el("td", { clase: "izq", texto: f.descripcion }),
+      el("td", { clase: "izq" }, f.descripcion, rf && (rf.otro_centro || rf.central) ? " " : null, rf ? marcaOtroCentro(rf) : null,
+        rf ? detallesRenglon(rf, central) : null),
       el("td", { clase: "numero sin-corte", texto: textoCantidad(f.cantidad_oc) + (f.unidad ? " " + f.unidad : "") }),
+      el("td", { clase: "numero sin-corte" }, rf ? precioConImporte(rf.precio_centavos, rf.importe_centavos) : "—"),
       ...periodos.map((p) => {
         const valor = f.celdas[p];
         return el("td", { clase: "numero" + (valor && valor !== "0" ? "" : " celda-vacia"), texto: valor && valor !== "0" ? textoCantidad(valor) : "·" });
@@ -1135,12 +1127,24 @@ async function pintarConsumoOC(numero, destino, efector) {
       el("td", { clase: "numero", texto: textoCantidad(String(Math.round(total * 10000) / 10000)) }),
       el("td", { clase: "numero", texto: textoCantidad(f.saldo) }),
       el("td", { clase: "numero" }, el("span", { clase: "pastilla pastilla-" + (f.agotado ? "error" : (f.por_agotarse ? "aviso" : "neutra")),
-        texto: (r.pct_consumido ?? 0) + " %" + (f.agotado ? " · agotado" : (f.por_agotarse ? " · por agotarse" : "")) })));
+        texto: (r.pct_consumido ?? 0) + " %" + (f.agotado ? " · agotado" : (f.por_agotarse ? " · por agotarse" : "")) })),
+      el("td", {}, rf ? botonLapiz("Editar el renglón " + f.pos, () => editarRenglon(rf)) : null)));
+    // Subrenglones (1-10, 1-20…): van en el certificado; se muestran debajo de su renglón.
+    for (const sub of (rf && rf.subrenglones) || []) {
+      cuerpo.push(el("tr", { clase: "fila-subrenglon" },
+        el("td", { clase: "numero sin-corte", texto: f.pos + "-" + sub.pos }),
+        el("td", { clase: "izq", texto: sub.descripcion || "" }),
+        el("td", { clase: "numero sin-corte", texto: textoCantidad(sub.cantidad) + (sub.unidad ? " " + sub.unidad : "") }),
+        el("td", { clase: "numero sin-corte", texto: sub.precio_centavos ? formatoPesos(sub.precio_centavos) : "" }),
+        el("td", { colspan: String(periodos.length + 4) })));
+    }
   });
   vaciar(destino, el("div", { clase: "tabla-desplazable" }, el("table", { clase: "tabla-consumo" },
-    el("thead", {}, el("tr", {}, ...encabezados.map((t) => el("th", { scope: "col", clase: t === "Descripción" ? "izq" : null, texto: t })))),
+    el("thead", {}, el("tr", {}, ...encabezados.map((t) => el("th", { scope: "col", clase: t === "Descripción" ? "izq" : null, texto: t },
+      t ? null : el("span", { clase: "solo-lectores", texto: "Editar" }))))),
     el("tbody", {}, ...cuerpo))),
-  el("p", { clase: "nota-pie", texto: "Cada mes suma lo de los remitos de sus expedientes, o lo cargado a mano si el mes no tiene remitos. «·» = sin consumo." }));
+  el("p", { clase: "nota-pie", texto: "Cada mes suma lo de los remitos de sus expedientes, o lo cargado a mano si el mes no tiene remitos. «·» = sin consumo. "
+    + "Pasá el cursor por el precio unitario para ver el importe del renglón." }));
 }
 
 /** Consumo de los meses ya facturados que no tienen remitos cargados (p. ej. los migrados del seguimiento). */
