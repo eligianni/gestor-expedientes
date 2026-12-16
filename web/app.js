@@ -377,7 +377,7 @@ function itemAlerta(alerta) {
   } else if (alerta.tipo === "comunes_de_centralizadas") {
     acciones.push(el("button", { type: "button", clase: "secundario", texto: "Ir a Centralizadas",
       onclick: () => mostrarPantalla("pantalla-centralizadas", true) }));
-  } else if (alerta.tipo === "comunicacion_sin_responder") {
+  } else if (alerta.tipo === "comunicacion_sin_responder" || alerta.tipo === "comunicacion_urgente") {
     acciones.push(el("button", { type: "button", clase: "secundario", texto: alerta.expediente_id ? "Responder" : "Ver comunicaciones",
       onclick: () => (alerta.expediente_id ? irAExpedienteComunicaciones(alerta.expediente_id)
         : (comEstado.filtro = "PENDIENTE", mostrarPantalla("pantalla-comunicaciones", true))) }));
@@ -944,45 +944,6 @@ function pintarFichaOC(ficha) {
   const ocCompleta = Object.assign({}, oc, { pdf_cargado: Boolean(ficha.pdf_oc), renglones_otro_centro: 0 });
   const faltan = faltantesOC(ocCompleta);
 
-  const filasRenglones = renglones.map((r) => el("tr", { clase: r.otro_centro ? "fila-otro-centro" : null },
-    el("td", { clase: "numero", texto: r.pos }),
-    el("td", { clase: "izq" }, (r.codigo ? r.codigo + " · " : "") + r.descripcion, r.otro_centro || r.central ? " " : null, marcaOtroCentro(r)),
-    el("td", { clase: "numero", texto: r.cantidad + (r.unidad ? " " + r.unidad : "") }),
-    el("td", { clase: "numero", texto: formatoPesos(r.precio_centavos) }),
-    el("td", { clase: "numero", texto: formatoPesos(r.importe_centavos) }),
-    el("td", { texto: r.desglose_cantidad ? r.desglose_cantidad + " " + r.desglose_unidad + " × $ " + formatoPesos(r.desglose_precio_centavos)
-      : (r.revisar_desglose ? "Revisar desglose" : "—") }),
-    el("td", { clase: "numero", texto: r.sap_entregado + " / " + r.sap_por_entregar + (r.exceso_sap ? " (exceso)" : "") }),
-    el("td", {}, el("button", { type: "button", clase: "secundario", texto: "Editar",
-      "aria-label": "Editar el renglón " + r.pos, onclick: () => editarRenglon(r) }))));
-  // Cada renglón con subrenglones (1-10, 1-20…) los muestra debajo: son los que van en el certificado.
-  const filasConSub = [];
-  renglones.forEach((r, k) => {
-    filasConSub.push(filasRenglones[k]);
-    for (const sub of r.subrenglones || []) {
-      filasConSub.push(el("tr", { clase: "fila-subrenglon" },
-        el("td", { clase: "numero sin-corte", texto: r.pos + "-" + sub.pos }),
-        el("td", { clase: "izq", texto: sub.descripcion || "" }),
-        el("td", { clase: "numero", texto: textoCantidad(sub.cantidad) + (sub.unidad ? " " + sub.unidad : "") }),
-        el("td", { clase: "numero", texto: sub.precio_centavos ? formatoPesos(sub.precio_centavos) : "" }),
-        el("td", {}), el("td", {}), el("td", {}), el("td", {}), oc.centralizada ? el("td", {}) : null));
-    }
-  });
-  const encabezadosRenglones = ["Pos.", "Descripción", "Cantidad", "Precio $", "Importe $", "Desglose",
-    "Entregado / por entregar (SAP)", ""];
-  if (oc.centralizada) {
-    // Reparto por efector: cuánto de cada renglón valida HBI y cuánto CASPH (se carga en «Editar» del renglón).
-    encabezadosRenglones.splice(7, 0, "HBI / CASPH");
-    renglones.forEach((r, k) => {
-      const reparto = r.por_efector || {};
-      const texto = Object.keys(reparto).length
-        ? ["HBI", "CASPH"].filter((e) => reparto[e] !== undefined).map((e) => e + " " + textoCantidad(reparto[e])).join(" · ")
-        : "Sin repartir";
-      filasRenglones[k].insertBefore(el("td", { clase: "sin-corte" + (Object.keys(reparto).length ? "" : " texto-suave"), texto }),
-        filasRenglones[k].lastElementChild);
-    });
-  }
-
   const central = Boolean(oc.centralizada);
   const efectores = oc.efectores && oc.efectores.length ? oc.efectores : [oc.efector];
   const titulo = faltan.length ? "Primero cargá " + faltan.join(" y ") + "." : null;
@@ -1018,21 +979,12 @@ function pintarFichaOC(ficha) {
     cabecera,
     pendiente,
     resumenDatosOC(oc, ficha.pdf_oc, ficha),
-    el("h3", { texto: "Renglones" }),
-    el("div", { clase: "tabla-desplazable" }, el("table", {},
-      el("thead", {}, el("tr", {}, ...encabezadosRenglones.map((t) => el("th", { scope: "col", clase: claseColumna(t), texto: t })))),
-      el("tbody", {}, ...filasConSub))),
-    el("div", { id: "oc-renglon-edicion" }),
   ];
-  if (oc.origen === "MANUAL") {
-    partes.push(el("div", { clase: "acciones" },
-      el("button", { type: "button", clase: "secundario", texto: "Agregar renglón", onclick: () => editarRenglon(null) })));
-  }
   // Consumo: en una centralizada que validan los dos efectores, una tabla por efector (cada uno con su cantidad).
   const porEfector = central && efectores.length > 1;
   const consumos = porEfector ? efectores.map((ef) => [ef, el("div", { id: "oc-consumo-" + ef })]) : [[null, consumo]];
   partes.push(
-    el("h3", { texto: "Consumo de la OC" }),
+    el("h3", { texto: "Renglones y consumo" }),
     el("div", { clase: "acciones" },
       el("button", { type: "button", clase: "secundario", texto: "Cargar consumo a mano", disabled: !editables.length,
         title: editables.length ? "Para los meses facturados que no tienen remitos cargados"
@@ -1043,6 +995,12 @@ function pintarFichaOC(ficha) {
     if (ef) partes.push(el("h4", { texto: "Consumo " + ef }), botonesExporte("consumo-oc", { oc: oc.numero, efector: ef },
       "del consumo de " + ef + " de la OC " + oc.numero));
     partes.push(destino);
+  }
+  // Edición de un renglón (lápiz de cada fila del consumo) y, en las OC cargadas a mano, «Agregar renglón».
+  partes.push(el("div", { id: "oc-renglon-edicion" }));
+  if (oc.origen === "MANUAL") {
+    partes.push(el("div", { clase: "acciones" },
+      el("button", { type: "button", clase: "secundario", texto: "Agregar renglón", onclick: () => editarRenglon(null) })));
   }
   partes.push(el("h3", { texto: central ? "Validaciones de esta OC" : "Expedientes de esta OC" }));
   const origenConsumo = (x) => (x.consumo_remitos ? "De los remitos"
@@ -1056,7 +1014,7 @@ function pintarFichaOC(ficha) {
   notarLugar();
   const bandeja = document.getElementById("oc-correo");
   if (bandeja) bandeja.hidden = true;
-  for (const [ef, destino] of consumos) pintarConsumoOC(oc.numero, destino, ef);
+  for (const [ef, destino] of consumos) pintarConsumoOC(oc.numero, destino, ef, renglones, central);
 }
 
 // Estados en los que el expediente ya está terminado: se puede ver, no tramitar.
@@ -1112,22 +1070,56 @@ function textoPeriodo(periodo) {
   return periodo === "sin_periodo" ? "Sin período" : periodo;
 }
 
-/** Tabla de consumo: renglón × período, con total, saldo y % consumido. */
-async function pintarConsumoOC(numero, destino, efector) {
+/** Precio unitario con un globito (al pasar el cursor o con el foco) que muestra el importe del renglón, arriba,
+ * sin tapar el precio. */
+function precioConImporte(precio, importe) {
+  if (precio === null || precio === undefined) return "—";
+  if (importe === null || importe === undefined) return formatoPesos(precio);
+  return el("span", { clase: "con-globo", tabindex: "0", "data-globo": "Importe del renglón: $ " + formatoPesos(importe) },
+    formatoPesos(precio), el("span", { clase: "solo-lectores", texto: " (importe del renglón: $ " + formatoPesos(importe) + ")" }));
+}
+
+/** Lo que antes estaba en la tabla «Renglones» y no es consumo: código, desglose, entregas en SAP y reparto por efector. */
+function detallesRenglon(r, central) {
+  const partes = [];
+  if (r.codigo) partes.push("Cód. " + r.codigo);
+  if (r.desglose_cantidad) partes.push(r.desglose_cantidad + " " + r.desglose_unidad + " × $ " + formatoPesos(r.desglose_precio_centavos));
+  else if (r.revisar_desglose) partes.push("Revisar desglose");
+  if (r.sap_entregado !== undefined && r.sap_entregado !== null && (Number(r.sap_entregado) || r.exceso_sap)) {
+    partes.push("SAP: entregado " + r.sap_entregado + " / por entregar " + r.sap_por_entregar + (r.exceso_sap ? " (exceso)" : ""));
+  }
+  if (central) {
+    const reparto = r.por_efector || {};
+    partes.push(Object.keys(reparto).length
+      ? ["HBI", "CASPH"].filter((e) => reparto[e] !== undefined).map((e) => e + " " + textoCantidad(reparto[e])).join(" · ")
+      : "Sin repartir entre HBI y CASPH");
+  }
+  return partes.length ? el("span", { clase: "detalle-renglon", texto: partes.join(" · ") }) : null;
+}
+
+/** Renglones y consumo: renglón × período, con precio unitario, total, saldo, % consumido y el lápiz para editar el
+ * renglón (`renglones` son los de la ficha, con precio, importe, desglose y subrenglones). */
+async function pintarConsumoOC(numero, destino, efector, renglones, central) {
   cargando(destino);
   const consumo = await api("GET", "/api/oc/" + encodeURIComponent(numero) + "/consumo" + (efector ? "?efector=" + efector : ""));
   if (!consumo) { vaciar(destino); return; }
   const { periodos, filas } = consumo.grilla;
   const porPos = Object.fromEntries(consumo.renglones.map((r) => [r.pos, r]));
+  const deLaFicha = Object.fromEntries((renglones || []).map((r) => [String(r.pos), r]));
   if (!filas.length) { vaciar(destino, el("p", { clase: "texto-suave", texto: "La OC no tiene renglones." })); return; }
-  const encabezados = ["Rgl.", "Descripción", "Cantidad OC", ...periodos.map(textoPeriodo), "Total consumido", "Saldo", "%"];
-  const cuerpo = filas.map((f) => {
+  const encabezados = ["Rgl.", "Descripción", "Cantidad OC", "Precio unit. $", ...periodos.map(textoPeriodo), "Total consumido",
+    "Saldo", "%", ""];
+  const cuerpo = [];
+  filas.forEach((f) => {
     const r = porPos[f.pos] || {};
+    const rf = deLaFicha[String(f.pos)] || null;
     const total = Number(r.validado || 0);
-    return el("tr", { clase: f.agotado ? "fila-agotada" : (f.por_agotarse ? "fila-por-agotarse" : null) },
+    cuerpo.push(el("tr", { clase: f.agotado ? "fila-agotada" : (f.por_agotarse ? "fila-por-agotarse" : (rf && rf.otro_centro ? "fila-otro-centro" : null)) },
       el("td", { clase: "numero", texto: f.pos }),
-      el("td", { clase: "izq", texto: f.descripcion }),
+      el("td", { clase: "izq" }, f.descripcion, rf && (rf.otro_centro || rf.central) ? " " : null, rf ? marcaOtroCentro(rf) : null,
+        rf ? detallesRenglon(rf, central) : null),
       el("td", { clase: "numero sin-corte", texto: textoCantidad(f.cantidad_oc) + (f.unidad ? " " + f.unidad : "") }),
+      el("td", { clase: "numero sin-corte" }, rf ? precioConImporte(rf.precio_centavos, rf.importe_centavos) : "—"),
       ...periodos.map((p) => {
         const valor = f.celdas[p];
         return el("td", { clase: "numero" + (valor && valor !== "0" ? "" : " celda-vacia"), texto: valor && valor !== "0" ? textoCantidad(valor) : "·" });
@@ -1135,12 +1127,24 @@ async function pintarConsumoOC(numero, destino, efector) {
       el("td", { clase: "numero", texto: textoCantidad(String(Math.round(total * 10000) / 10000)) }),
       el("td", { clase: "numero", texto: textoCantidad(f.saldo) }),
       el("td", { clase: "numero" }, el("span", { clase: "pastilla pastilla-" + (f.agotado ? "error" : (f.por_agotarse ? "aviso" : "neutra")),
-        texto: (r.pct_consumido ?? 0) + " %" + (f.agotado ? " · agotado" : (f.por_agotarse ? " · por agotarse" : "")) })));
+        texto: (r.pct_consumido ?? 0) + " %" + (f.agotado ? " · agotado" : (f.por_agotarse ? " · por agotarse" : "")) })),
+      el("td", {}, rf ? botonLapiz("Editar el renglón " + f.pos, () => editarRenglon(rf)) : null)));
+    // Subrenglones (1-10, 1-20…): van en el certificado; se muestran debajo de su renglón.
+    for (const sub of (rf && rf.subrenglones) || []) {
+      cuerpo.push(el("tr", { clase: "fila-subrenglon" },
+        el("td", { clase: "numero sin-corte", texto: f.pos + "-" + sub.pos }),
+        el("td", { clase: "izq", texto: sub.descripcion || "" }),
+        el("td", { clase: "numero sin-corte", texto: textoCantidad(sub.cantidad) + (sub.unidad ? " " + sub.unidad : "") }),
+        el("td", { clase: "numero sin-corte", texto: sub.precio_centavos ? formatoPesos(sub.precio_centavos) : "" }),
+        el("td", { colspan: String(periodos.length + 4) })));
+    }
   });
   vaciar(destino, el("div", { clase: "tabla-desplazable" }, el("table", { clase: "tabla-consumo" },
-    el("thead", {}, el("tr", {}, ...encabezados.map((t) => el("th", { scope: "col", clase: t === "Descripción" ? "izq" : null, texto: t })))),
+    el("thead", {}, el("tr", {}, ...encabezados.map((t) => el("th", { scope: "col", clase: t === "Descripción" ? "izq" : null, texto: t },
+      t ? null : el("span", { clase: "solo-lectores", texto: "Editar" }))))),
     el("tbody", {}, ...cuerpo))),
-  el("p", { clase: "nota-pie", texto: "Cada mes suma lo de los remitos de sus expedientes, o lo cargado a mano si el mes no tiene remitos. «·» = sin consumo." }));
+  el("p", { clase: "nota-pie", texto: "Cada mes suma lo de los remitos de sus expedientes, o lo cargado a mano si el mes no tiene remitos. «·» = sin consumo. "
+    + "Pasá el cursor por el precio unitario para ver el importe del renglón." }));
 }
 
 /** Consumo de los meses ya facturados que no tienen remitos cargados (p. ej. los migrados del seguimiento). */
@@ -6290,6 +6294,14 @@ function itemComunicacion(c, opciones) {
   const zonaEdicion = el("div", {});
   const hilo = hiloComunicacion(c, opciones);
   if (c.estado !== "ANULADA") {
+    acciones.push(el("button", { type: "button", clase: "secundario boton-chico", "aria-pressed": c.urgente ? "true" : "false",
+      texto: c.urgente ? "Quitar urgente" : "! Urgente", onclick: async () => {
+        limpiarAvisos();
+        if (await api("PUT", "/api/comunicaciones/" + c.id, { version: c.version, cambios: { urgente: !c.urgente } })) {
+          mostrarAviso(c.urgente ? "Ya no está marcada como urgente." : "Marcada como urgente.", "exito");
+          opciones.recargar();
+        }
+      } }));
     acciones.push(botonLapiz("Editar la comunicación", async () => {
       if (zonaEdicion.firstChild) { vaciar(zonaEdicion); return; }
       zonaEdicion.append(await formularioComunicacion({ sap: c.sap, razon: c.razon_social, existente: c }, opciones.recargar));
@@ -6311,10 +6323,12 @@ function itemComunicacion(c, opciones) {
   if (c.estado === "RESUELTA") meta.push("resuelta el " + fechaCorta(c.fecha_resuelta) + (c.resolucion ? ": " + c.resolucion : ""));
   if (c.estado === "ANULADA") meta.push("anulada: «" + c.motivo_anulacion + "»");
   if (c.estado === "PENDIENTE") meta.push("recordar a los " + c.plazo_dias + " días de la última novedad");
+  const abierta = c.estado === "PENDIENTE" || c.estado === "REGISTRADA";
   return el("li", { clase: "comunicacion" + (c.vencida ? " vencida" : c.estado === "PENDIENTE" ? " pendiente" : "")
-    + (c.estado === "ANULADA" ? " anulada" : ""), "data-ic": ICONO_VIA[c.via] || "•" },
+    + (c.estado === "ANULADA" ? " anulada" : "") + (c.urgente && abierta ? " urgente" : ""), "data-ic": ICONO_VIA[c.via] || "•" },
   el("div", { clase: "comunicacion-cabecera" },
     el("strong", { texto: c.asunto }),
+    c.urgente && abierta ? el("span", { clase: "pastilla pastilla-error", texto: "Urgente" }) : null,
     el("span", { clase: "pastilla pastilla-" + (c.vencida ? "error" : tono), texto: texto + (c.vencida ? " · " + hace(c.dias) : "") }),
     el("span", { clase: "texto-suave", texto: c.via + " · " + (c.sentido === "RECIBIDA" ? "Recibida de " : "Enviada a ") + (c.con_quien || "—") }),
     el("span", { clase: "comunicacion-acciones" }, ...acciones)),
@@ -6325,8 +6339,121 @@ function itemComunicacion(c, opciones) {
     c.expediente_id ? el("button", { type: "button", clase: "enlace", texto: "Expediente " + c.expediente_id
       + (c.expediente_periodo ? " (" + c.expediente_periodo + ")" : ""), onclick: () => irAExpedienteComunicaciones(c.expediente_id) }) : null) : null,
   el("p", { clase: "comunicacion-meta", texto: meta.filter(Boolean).join(" · ") }),
+  mailsVinculados(c, opciones),
   zonaEdicion,
   hilo);
+}
+
+/** Enlace «Abrir en Gmail» (pestaña nueva) y los adjuntos de un mail vinculado. */
+function enlaceMail(m) {
+  return el("span", { clase: "mail-enlace" },
+    m.enlace ? el("a", { href: m.enlace, target: "_blank", rel: "noopener noreferrer", texto: "Abrir en Gmail ↗" }) : null,
+    m.adjuntos && m.adjuntos.length ? el("span", { clase: "texto-suave", texto: " · Adjuntos: " + m.adjuntos.join(", ") }) : null);
+}
+
+/** Mails vinculados al crear la comunicación (los del hilo se ven en cada actualización). */
+function mailsVinculados(c, opciones) {
+  const propios = (c.mails || []).filter((m) => !m.actualizacion_id);
+  if (!propios.length) return null;
+  return el("ul", { clase: "mails-vinculados", "aria-label": "Mails vinculados" }, ...propios.map((m) => el("li", {},
+    el("span", { "aria-hidden": "true", texto: "✉ " }),
+    el("span", { texto: (m.fecha_mail ? fechaCorta(m.fecha_mail) + " · " : "") + m.asunto + (m.de ? " — " + m.de : "") + " " }),
+    enlaceMail(m),
+    c.estado === "ANULADA" ? null : el("button", { type: "button", clase: "secundario boton-chico", texto: "Desvincular", onclick: async () => {
+      if (!confirm("¿Desvincular el mail «" + m.asunto + "» de esta comunicación? (En Gmail no cambia nada.)")) return;
+      limpiarAvisos();
+      if (await api("POST", "/api/comunicaciones/mails/" + m.id + "/desvincular", { version: m.version })) {
+        mostrarAviso("Mail desvinculado.", "exito");
+        opciones.recargar();
+      }
+    } }))));
+}
+
+/** Ventana para buscar un mail en Gmail (solo lectura: no marca nada como leído) y elegirlo.
+ * `alElegir(mail, estado)` recibe el mail leído (texto, adjuntos, sentido) y devuelve si se pudo usar. */
+function abrirDialogoElegirMail(opciones) {
+  const anterior = document.getElementById("dialogo-mail");
+  if (anterior) anterior.remove();
+  const buscar = entrada("", { id: "mail-buscar", type: "search", autocomplete: "off",
+    placeholder: "from:proveedor@… · subject:factura · FC 759 · OC 4500…" });
+  const resultados = el("div", { clase: "mail-resultados", "aria-live": "polite" });
+  const vista = el("div", { clase: "mail-vista" });
+  let estadoNuevo = null;
+  if (opciones.comunicacion) {
+    const c = opciones.comunicacion;
+    const lista = c.estado === "PENDIENTE" ? [["", "Sigue pendiente de respuesta"], ["RESUELTA", "Resuelve la comunicación"]]
+      : c.estado === "RESUELTA" ? [["", "Sigue resuelta"], ["PENDIENTE", "Reabre: queda pendiente de respuesta"]]
+        : [["", "Sin cambios"], ["PENDIENTE", "Queda pendiente de respuesta"], ["RESUELTA", "Resuelve la comunicación"]];
+    estadoNuevo = selector(lista[0][0], lista);
+    estadoNuevo.id = "mail-estado";
+  }
+  const usar = el("button", { type: "button", texto: opciones.textoBoton || "Vincular este mail", disabled: true });
+  let elegido = null;
+  const mostrarVista = async (m, boton) => {
+    resultados.querySelectorAll("[aria-pressed]").forEach((b) => b.setAttribute("aria-pressed", "false"));
+    boton.setAttribute("aria-pressed", "true");
+    usar.disabled = true;
+    elegido = null;
+    vaciar(vista, el("p", { clase: "texto-suave", texto: "Leyendo el mail…" }));
+    const leido = await api("GET", "/api/correo/mails/" + encodeURIComponent(m.uid) + "?message_id=" + encodeURIComponent(m.message_id));
+    if (!leido) { vaciar(vista); avisoEnDialogo(dialogo, ultimoError()); return; }
+    elegido = leido;
+    usar.disabled = false;
+    vaciar(vista,
+      el("h3", { texto: leido.asunto }),
+      el("p", { clase: "texto-suave", texto: (leido.sentido === "ENVIADA" ? "Enviado a " + leido.para : "De " + leido.de)
+        + (leido.fecha ? " · " + fechaCorta(leido.fecha) : "") }),
+      el("p", {}, enlaceMail(leido)),
+      el("pre", { clase: "mail-texto", texto: leido.texto || "(sin texto)" }));
+  };
+  const hacerBusqueda = async (texto) => {
+    const q = new URLSearchParams();
+    if (texto) q.set("texto", texto);
+    if (opciones.sap) q.set("sap", opciones.sap);
+    vaciar(resultados, el("p", { clase: "texto-suave", texto: "Buscando en Gmail…" }));
+    vaciar(vista);
+    const datos = await api("GET", "/api/correo/mails?" + q.toString());
+    if (!datos) { vaciar(resultados); avisoEnDialogo(dialogo, ultimoError()); return; }
+    const caja = dialogo.querySelector(".dialogo-error");
+    if (caja) caja.remove();
+    if (!texto && datos.consulta) buscar.value = datos.consulta;
+    if (!datos.consulta) { vaciar(resultados, el("p", { clase: "texto-suave", texto: "Escribí qué buscar." })); return; }
+    if (!datos.mails.length) { vaciar(resultados, el("p", { clase: "texto-suave", texto: "No se encontraron mails." })); return; }
+    vaciar(resultados, el("ul", { clase: "mail-lista", "aria-label": "Mails encontrados" }, ...datos.mails.map((m) => {
+      const boton = el("button", { type: "button", clase: "mail-opcion", "aria-pressed": "false" },
+        el("strong", { texto: m.asunto }),
+        el("span", { clase: "texto-suave", texto: (m.fecha ? fechaCorta(m.fecha) + " · " : "")
+          + (m.de_direccion === (datos.cuenta || "") ? "Para " + m.para : m.de) }));
+      boton.addEventListener("click", () => mostrarVista(m, boton));
+      return el("li", {}, boton);
+    })));
+  };
+  const dialogo = el("dialog", { id: "dialogo-mail", clase: "dialogo dialogo-mail", "aria-labelledby": "mail-titulo" },
+    el("div", { clase: "dialogo-encabezado" },
+      el("h2", { id: "mail-titulo", texto: opciones.titulo || "Elegir un mail de Gmail" }),
+      el("p", { clase: "texto-suave", texto: "Busca en todo el correo conectado (recibidos y enviados), igual que el buscador de Gmail. "
+        + "Solo se lee: no se marca nada como leído ni se mueve." })),
+    el("div", { clase: "dialogo-cuerpo" },
+      el("form", { clase: "mail-busqueda", role: "search", onsubmit: (e) => { e.preventDefault(); hacerBusqueda(buscar.value.trim()); } },
+        campoFormulario("mail-buscar", "Buscar", buscar),
+        el("button", { type: "submit", clase: "secundario", texto: "Buscar" })),
+      el("div", { clase: "mail-columnas" }, resultados, vista),
+      estadoNuevo ? campoFormulario("mail-estado", "Estado de la comunicación", estadoNuevo) : null),
+    el("div", { clase: "acciones dialogo-acciones" }, usar,
+      el("button", { type: "button", clase: "secundario", texto: "Cancelar", onclick: () => dialogo.close() })));
+  usar.addEventListener("click", async () => {
+    if (!elegido) return;
+    usar.disabled = true;
+    const listo = await opciones.alElegir(elegido, estadoNuevo ? estadoNuevo.value : "");
+    usar.disabled = false;
+    if (listo) dialogo.close();
+    else avisoEnDialogo(dialogo, ultimoError());
+  });
+  dialogo.addEventListener("close", () => dialogo.remove());
+  document.body.append(dialogo);
+  dialogo.showModal();
+  buscar.focus();
+  if (opciones.sap) hacerBusqueda("");
 }
 
 const SENTIDO_ACTUALIZACION = { ENVIADA: "Enviada a ", RECIBIDA: "Recibida de ", NOTA: "Nota interna" };
@@ -6342,11 +6469,22 @@ function hiloComunicacion(c, opciones) {
       zona.append(formularioActualizacion(c, opciones.recargar));
       zona.querySelector("textarea").focus();
     } });
+  const vincular = c.estado === "ANULADA" ? null : el("button", { type: "button", clase: "secundario boton-chico",
+    texto: "✉ Vincular un mail", onclick: () => abrirDialogoElegirMail({ sap: c.sap, comunicacion: c,
+      titulo: "Vincular un mail a «" + c.asunto + "»", textoBoton: "Sumar al hilo",
+      alElegir: async (mail, estadoNuevo) => {
+        const hecho = await api("POST", "/api/comunicaciones/" + c.id + "/mails",
+          { version: c.version, mail: { uid: mail.uid, message_id: mail.message_id }, estado: estadoNuevo });
+        if (!hecho) return false;
+        mostrarAviso("Mail sumado al hilo.", "exito");
+        opciones.recargar();
+        return true;
+      } }) });
   if (!items.length && !agregar) return null;
   return el("div", { clase: "hilo" },
     items.length ? el("ol", { clase: "hilo-lista", "aria-label": "Actualizaciones de «" + c.asunto + "»" }, ...items) : null,
     zona,
-    agregar ? el("div", { clase: "acciones" }, agregar) : null);
+    agregar ? el("div", { clase: "acciones" }, agregar, vincular) : null);
 }
 
 function itemActualizacion(a, opciones) {
@@ -6388,6 +6526,7 @@ function itemActualizacion(a, opciones) {
       a.anulada ? el("span", { clase: "pastilla pastilla-neutra", texto: "Anulada" }) : null,
       el("span", { clase: "comunicacion-acciones" }, ...acciones)),
     cuerpo,
+    a.mail ? el("p", { clase: "comunicacion-meta" }, el("span", { "aria-hidden": "true", texto: "✉ " }), "Mail vinculado · ", enlaceMail(a.mail)) : null,
     el("p", { clase: "comunicacion-meta", texto: [a.usuario ? "cargó " + a.usuario : "", a.anulada ? "anulada: «" + a.motivo_anulacion + "»" : ""]
       .filter(Boolean).join(" · ") }),
     zona);
@@ -6454,6 +6593,31 @@ async function formularioComunicacion(opciones, alGuardar) {
   const previo = opciones.existente || null;
   const requiere = el("input", { type: "checkbox", id: id("requiere") });
   if (previo && previo.requiere_respuesta) requiere.checked = true;
+  const urgente = el("input", { type: "checkbox", id: id("urgente") });
+  if (previo && previo.urgente) urgente.checked = true;
+  let mailElegido = null;
+  const zonaMail = el("div", { clase: "mail-elegido" });
+  const pintarMailElegido = () => {
+    vaciar(zonaMail);
+    if (!mailElegido) return;
+    zonaMail.append(el("span", { clase: "filtro-etiqueta" },
+      el("span", { texto: "✉ Vinculada al mail «" + mailElegido.asunto + "»" + (mailElegido.fecha ? " del " + fechaCorta(mailElegido.fecha) : "") }),
+      el("button", { type: "button", clase: "filtro-quitar", "aria-label": "Quitar el mail", texto: "×",
+        onclick: () => { mailElegido = null; pintarMailElegido(); } })));
+  };
+  const elegirMail = previo ? null : el("button", { type: "button", clase: "secundario", texto: "✉ Elegir un mail de Gmail…",
+    onclick: () => abrirDialogoElegirMail({ sap: opciones.sap, textoBoton: "Usar este mail", alElegir: async (mail) => {
+      const poner = (c, valor) => { const campo = document.getElementById(id(c)); if (campo) campo.value = valor; };
+      if (mail.fecha) poner("fecha", mail.fecha);
+      poner("via", "Mail");
+      poner("sentido", mail.sentido);
+      poner("quien", mail.sentido === "ENVIADA" ? mail.para : mail.de);
+      poner("asunto", mail.asunto);
+      poner("detalle", mail.texto);
+      mailElegido = mail;
+      pintarMailElegido();
+      return true;
+    } }) });
   const plazo = entrada(previo ? String(previo.plazo_dias) : "3", { id: id("plazo"), type: "number", min: "0", max: "90", inputmode: "numeric", clase: "entrada-corta" });
   const form = el("form", { clase: "panel formulario componer-comunicacion", novalidate: true, onsubmit: async (e) => {
     e.preventDefault();
@@ -6461,10 +6625,12 @@ async function formularioComunicacion(opciones, alGuardar) {
     const valor = (c) => document.getElementById(id(c)).value;
     const cuerpo = { fecha: valor("fecha"), via: valor("via"), sentido: valor("sentido"), con_quien: valor("quien").trim(),
       asunto: valor("asunto").trim(), detalle: valor("detalle").trim(), requiere_respuesta: requiere.checked,
-      plazo_dias: Number(valor("plazo") || 3), expediente_id: opciones.expediente_id || null, sap: opciones.sap || null };
+      plazo_dias: Number(valor("plazo") || 3), expediente_id: opciones.expediente_id || null, sap: opciones.sap || null,
+      urgente: urgente.checked };
+    if (mailElegido) cuerpo.mail = { uid: mailElegido.uid, message_id: mailElegido.message_id };
     if (!cuerpo.asunto) { mostrarAviso("Escribí el asunto de la comunicación.", "error"); return; }
     if (previo) {
-      const cambios = Object.fromEntries(["fecha", "via", "sentido", "con_quien", "asunto", "detalle", "requiere_respuesta", "plazo_dias"]
+      const cambios = Object.fromEntries(["fecha", "via", "sentido", "con_quien", "asunto", "detalle", "requiere_respuesta", "plazo_dias", "urgente"]
         .map((k) => [k, cuerpo[k]]));
       if (await api("PUT", "/api/comunicaciones/" + previo.id, { version: previo.version, cambios })) {
         mostrarAviso("Comunicación guardada.", "exito");
@@ -6475,6 +6641,7 @@ async function formularioComunicacion(opciones, alGuardar) {
     if (await api("POST", "/api/comunicaciones", cuerpo)) { mostrarAviso("Comunicación registrada.", "exito"); alGuardar(); }
   } },
   el("h4", { texto: previo ? "Editar comunicación" : "Nueva comunicación" }),
+  elegirMail ? el("div", { clase: "acciones" }, elegirMail, zonaMail) : null,
   el("div", { clase: "grilla-comunicacion" },
     campoFormulario(id("fecha"), "Fecha", entrada(previo ? previo.fecha : hoy, { type: "date" })),
     campoFormulario(id("via"), "Vía", selector(previo ? previo.via : "Mail", VIAS_COMUNICACION.map((v) => [v, v]))),
@@ -6488,6 +6655,8 @@ async function formularioComunicacion(opciones, alGuardar) {
   el("div", { clase: "acciones" },
     el("div", { clase: "campo campo-casilla" }, requiere, el("label", { for: id("requiere"), texto: "Queda pendiente de respuesta: recordarme a los" })),
     plazo, el("span", { clase: "texto-suave", texto: "días, en Inicio" })),
+  el("div", { clase: "acciones" },
+    el("div", { clase: "campo campo-casilla" }, urgente, el("label", { for: id("urgente"), texto: "Urgente: va primero y, si queda pendiente, se recuerda en Inicio desde el primer día" }))),
   el("div", { clase: "acciones" }, el("button", { type: "submit", texto: previo ? "Guardar cambios" : "Guardar comunicación" }),
     el("button", { type: "button", clase: "secundario", texto: "Cancelar", onclick: () => form.remove() })));
   return form;
@@ -6501,8 +6670,9 @@ async function panelComunicaciones(contenedor, opciones) {
   else if (opciones.sap) parametros.set("sap", opciones.sap);
   if (opciones.estado) parametros.set("estado", opciones.estado);
   if (opciones.efector && opciones.efector !== "Ambos") parametros.set("efector", opciones.efector);
-  const lista = await api("GET", "/api/comunicaciones?" + parametros.toString());
-  if (!lista) { vaciar(contenedor); return; }
+  const todas = await api("GET", "/api/comunicaciones?" + parametros.toString());
+  if (!todas) { vaciar(contenedor); return; }
+  const lista = opciones.soloUrgentes ? todas.filter((c) => c.urgente && (c.estado === "PENDIENTE" || c.estado === "REGISTRADA")) : todas;
   const recargar = () => { panelComunicaciones(contenedor, opciones); actualizarContadores(); if (opciones.alCambiar) opciones.alCambiar(); };
   const pendientes = lista.filter((c) => c.estado === "PENDIENTE").length;
   const zonaForm = el("div", {});
@@ -6528,12 +6698,14 @@ async function cargarComunicaciones() {
   estado.recargar = cargarComunicaciones;
   const zona = el("div", {});
   document.getElementById("com-nueva").onclick = () => nuevaComunicacionGeneral(zona);
-  const filtros = barraLista([["PENDIENTE", "Sin responder"], ["", "Todas"], ["RESUELTA", "Resueltas"], ["ANULADA", "Anuladas"]],
+  const filtros = barraLista([["PENDIENTE", "Sin responder"], ["URGENTE", "Urgentes"], ["", "Todas"], ["RESUELTA", "Resueltas"], ["ANULADA", "Anuladas"]],
     comEstado.filtro, (valor) => { comEstado.filtro = valor; cargarComunicaciones(); }, null, null, "Filtro de comunicaciones");
   const lista = el("div", {});
   vaciar(contenedor, zona, filtros, lista);
-  panelComunicaciones(lista, { estado: comEstado.filtro, efector: estado.efector, conContexto: true, sinNueva: true,
-    titulo: comEstado.filtro === "PENDIENTE" ? "Sin responder" : "Comunicaciones" });
+  const urgentes = comEstado.filtro === "URGENTE";
+  panelComunicaciones(lista, { estado: urgentes ? "" : comEstado.filtro, soloUrgentes: urgentes, efector: estado.efector,
+    conContexto: true, sinNueva: true,
+    titulo: comEstado.filtro === "PENDIENTE" ? "Sin responder" : urgentes ? "Urgentes abiertas" : "Comunicaciones" });
 }
 
 /** «+ Nueva comunicación» general de un proveedor (sin expediente): primero se elige el proveedor. */

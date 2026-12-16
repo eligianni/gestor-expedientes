@@ -8,6 +8,7 @@ import re
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
+from urllib.parse import quote
 
 from gestor import controles, db, textos, util
 
@@ -4105,15 +4106,18 @@ def _campos_comunicacion(datos):
         raise ErrorValidacion("El plazo para el recordatorio es de hasta %d días." % MAX_PLAZO_DIAS)
     return {"fecha": fecha, "via": via, "sentido": sentido, "con_quien": _texto(datos.get("con_quien"), "con quién"),
             "asunto": asunto, "detalle": _texto(datos.get("detalle"), "detalle"),
-            "requiere_respuesta": 1 if datos.get("requiere_respuesta") else 0, "plazo_dias": plazo}
+            "requiere_respuesta": 1 if datos.get("requiere_respuesta") else 0, "plazo_dias": plazo,
+            "urgente": 1 if datos.get("urgente") else 0}
 
 
 def crear_comunicacion(con, datos):
     """Alta de una comunicación (de un expediente o general de un proveedor). Si queda pendiente de respuesta, a los
-    `plazo_dias` aparece en Inicio hasta que se resuelve o se anula."""
+    `plazo_dias` aparece en Inicio hasta que se resuelve o se anula. Con `mail` (leído de Gmail por el servidor) queda
+    vinculado a ese mail."""
     if not isinstance(datos, dict):
         raise ErrorValidacion("Faltan los datos de la comunicación.")
     campos = _campos_comunicacion(datos)
+    mail = _datos_mail(datos["mail"]) if datos.get("mail") else None
     expediente_id = datos.get("expediente_id")
     sap = util.sap_sin_ceros(_texto(datos.get("sap"), "proveedor")) or None
     with db.transaccion(con):
@@ -4128,11 +4132,13 @@ def crear_comunicacion(con, datos):
         nuevo = db.insertar(con, "comunicacion", dict(
             campos, expediente_id=expediente_id, sap=sap, estado="PENDIENTE" if campos["requiere_respuesta"] else "REGISTRADA",
             usuario=db.usuario_actual(), creado=db.ahora_utc()))
+        if mail:
+            _insertar_mail(con, nuevo, None, mail)
     return _con_nombres(con, _leer_comunicacion(con, nuevo))
 
 
 def editar_comunicacion(con, id_comunicacion, version, cambios):
-    """Corrige fecha, vía, sentido, con quién, asunto, detalle, si espera respuesta y el plazo. Una registrada o pendiente
+    """Corrige fecha, vía, sentido, con quién, asunto, detalle, si espera respuesta, el plazo y si es urgente. Una registrada o pendiente
     pasa a pendiente o registrada según «espera respuesta»; una resuelta sigue resuelta; una anulada no se edita."""
     version = _version(version)
     if not isinstance(cambios, dict) or not cambios:
@@ -4142,7 +4148,7 @@ def editar_comunicacion(con, id_comunicacion, version, cambios):
         if actual["estado"] == "ANULADA":
             raise ErrorNegocio("Una comunicación anulada no se edita.")
         base = {c: actual[c] for c in ("fecha", "via", "sentido", "con_quien", "asunto", "detalle", "requiere_respuesta",
-                                       "plazo_dias")}
+                                       "plazo_dias", "urgente")}
         base.update({c: v for c, v in cambios.items() if c in base})
         nuevos = _campos_comunicacion(base)
         if actual["estado"] in ("REGISTRADA", "PENDIENTE"):
@@ -4241,6 +4247,10 @@ def anular_actualizacion(con, id_actualizacion, version, motivo):
             raise ErrorNegocio("La actualización ya está anulada.")
         db.actualizar_con_version(con, "comunicacion_actualizacion", {"id": actual["id"]}, version,
                                   {"anulada": 1, "motivo_anulacion": motivo}, accion="ANULACION")
+        for vinculo in con.execute("SELECT id, version FROM comunicacion_mail WHERE actualizacion_id = ? AND anulado = 0",
+                                   (actual["id"],)).fetchall():  # el mail de esa actualización deja de estar vinculado
+            db.actualizar_con_version(con, "comunicacion_mail", {"id": vinculo["id"]}, vinculo["version"], {"anulado": 1},
+                                      accion="ANULACION")
     return _leer_actualizacion(con, id_actualizacion)
 
 
@@ -4304,30 +4314,153 @@ def listar_comunicaciones(con, expediente_id=None, sap=None, estado=None, efecto
         sql += " WHERE " + " AND ".join(condiciones)
     filas = [dict(fila) for fila in con.execute(sql, valores)]
     hilos = _actualizaciones_de(con, [f["id"] for f in filas])
+    mails = _mails_de(con, [f["id"] for f in filas])
     for fila in filas:
         fila["razon_social"] = fila["razon_social"] or ""
         fila["actualizaciones"] = hilos[fila["id"]]
+        fila["mails"] = mails[fila["id"]]
+        por_actualizacion = {m["actualizacion_id"]: m for m in fila["mails"] if m["actualizacion_id"]}
+        for a in fila["actualizaciones"]:
+            a["mail"] = por_actualizacion.get(a["id"])
         fila["ultima_actividad"] = max([fila["fecha"]] + [a["fecha"] for a in fila["actualizaciones"] if not a["anulada"]])
         dias = (hoy - util.fecha_desde_texto(fila["ultima_actividad"])).days
         fila["dias"] = dias
         fila["vencida"] = fila["estado"] == "PENDIENTE" and dias >= fila["plazo_dias"]
     filas.sort(key=lambda f: (f["ultima_actividad"], f["id"]), reverse=True)
+    # Las urgentes que siguen abiertas van primero.
+    filas.sort(key=lambda f: not (f["urgente"] and f["estado"] in ("REGISTRADA", "PENDIENTE")))
     return filas
 
 
 def _alertas_comunicaciones(con, hoy):
     alertas = []
     for c in listar_comunicaciones(con, estado="PENDIENTE", hoy=hoy):
+        quien = c["razon_social"] or c["con_quien"] or "sin proveedor"
+        if c["urgente"] and not c["vencida"]:  # urgente: se recuerda desde el primer día
+            alertas.append(_alerta("comunicacion_urgente", 1, "Urgente sin responder (%s) — %s: %s" % (
+                hace_dias(c["dias"]), quien, c["asunto"]), oc=c["expediente_oc"], expediente_id=c["expediente_id"],
+                fecha=c["fecha"]))
+            alertas[-1]["comunicacion_id"] = c["id"]
+            continue
         if not c["vencida"]:
             continue
-        quien = c["razon_social"] or c["con_quien"] or "sin proveedor"
         alertas.append(_alerta(
-            "comunicacion_sin_responder", 1 if c["dias"] >= 2 * max(c["plazo_dias"], 1) else 2,
-            "%s sin responder hace %d día%s — %s: %s" % ("Consulta" if c["sentido"] == "RECIBIDA" else "Comunicación",
-                                                       c["dias"], "" if c["dias"] == 1 else "s", quien, c["asunto"]),
+            "comunicacion_sin_responder", 1 if c["urgente"] or c["dias"] >= 2 * max(c["plazo_dias"], 1) else 2,
+            "%s%s sin responder hace %d día%s — %s: %s" % ("Urgente: " if c["urgente"] else "",
+                                                         "Consulta" if c["sentido"] == "RECIBIDA" else "Comunicación",
+                                                         c["dias"], "" if c["dias"] == 1 else "s", quien, c["asunto"]),
             oc=c["expediente_oc"], expediente_id=c["expediente_id"], fecha=c["fecha"]))
         alertas[-1]["comunicacion_id"] = c["id"]
     return alertas
+
+
+def hace_dias(dias):
+    return "hoy" if dias <= 0 else "hace 1 día" if dias == 1 else "hace %d días" % dias
+
+
+# --- Mails de Gmail vinculados a comunicaciones -------------------------------------------------------------------
+# El servidor lee el mail (red, fuera de la transacción) con `correo.leer_mail` y pasa sus datos acá. En la base solo
+# queda la referencia (Message-ID, de, para, asunto, fecha, adjuntos); el texto va a la actualización del hilo.
+
+MAX_ADJUNTOS_MAIL = 30
+
+
+def enlace_gmail(message_id):
+    """Abre el mail en Gmail buscándolo por su Message-ID (sirve aunque cambie de carpeta)."""
+    valor = str(message_id or "").strip().strip("<>")
+    return "https://mail.google.com/mail/#search/rfc822msgid%3A" + quote(valor, safe="@.-_+") if valor else ""
+
+
+def _datos_mail(mail):
+    if not isinstance(mail, dict) or not str(mail.get("message_id") or "").strip():
+        raise ErrorValidacion("Falta el mail para vincular.")
+    adjuntos = [str(a)[:200] for a in (mail.get("adjuntos") or []) if str(a).strip()][:MAX_ADJUNTOS_MAIL]
+    fecha = str(mail.get("fecha") or "")
+    return {"message_id": str(mail["message_id"]).strip()[:500], "de": _texto(mail.get("de"), "remitente")[:500],
+            "para": _texto(mail.get("para"), "destinatarios")[:2000], "asunto": _texto(mail.get("asunto"), "asunto")[:500],
+            "fecha_mail": fecha if re.fullmatch(r"\d{4}-\d{2}-\d{2}", fecha) else "",
+            "adjuntos": json.dumps(adjuntos, ensure_ascii=False, sort_keys=True)}
+
+
+def _insertar_mail(con, id_comunicacion, id_actualizacion, mail):
+    repetido = con.execute("SELECT 1 FROM comunicacion_mail WHERE comunicacion_id = ? AND message_id = ? AND anulado = 0",
+                           (id_comunicacion, mail["message_id"])).fetchone()
+    if repetido is not None:
+        raise ErrorNegocio("Ese mail ya está vinculado a esta comunicación.")
+    return db.insertar(con, "comunicacion_mail", dict(mail, comunicacion_id=id_comunicacion,
+                                                       actualizacion_id=id_actualizacion, usuario=db.usuario_actual(),
+                                                       creado=db.ahora_utc()))
+
+
+def _asunto_sin_prefijos(asunto):
+    return re.sub(r"^(\s*(re|rv|fw|fwd|tr)\s*:\s*)+", "", util.normalizar_texto(asunto or "")).strip()
+
+
+def vincular_mail(con, id_comunicacion, version, mail, estado=""):
+    """Suma el mail al hilo de la comunicación como actualización (enviada o recibida, por Mail, con su texto) y deja
+    la referencia para abrirlo en Gmail. `estado` como en `agregar_actualizacion` (resolver o dejar pendiente)."""
+    if not isinstance(mail, dict):
+        raise ErrorValidacion("Falta el mail para vincular.")
+    datos = _datos_mail(mail)
+    with db.transaccion(con):
+        comunicacion = _leer_comunicacion(con, id_comunicacion)
+        # El asunto va al hilo solo si no es el de la comunicación (con o sin «RE:», «RV:»…).
+        mismo = _asunto_sin_prefijos(datos["asunto"]) == _asunto_sin_prefijos(comunicacion["asunto"])
+        texto = "\n\n".join(x for x in ("" if mismo or not datos["asunto"] else "Asunto: " + datos["asunto"],
+                                           str(mail.get("texto") or "").strip()) if x) or "(mail sin texto)"
+        if con.execute("SELECT 1 FROM comunicacion_mail WHERE comunicacion_id = ? AND message_id = ? AND anulado = 0",
+                       (comunicacion["id"], datos["message_id"])).fetchone() is not None:
+            raise ErrorNegocio("Ese mail ya está vinculado a esta comunicación.")
+        agregar_actualizacion(con, comunicacion["id"], version, {
+            "fecha": datos["fecha_mail"] or util.iso(_fecha_hoy(None)),
+            "sentido": "ENVIADA" if mail.get("sentido") == "ENVIADA" else "RECIBIDA", "via": "Mail",
+            "con_quien": datos["de"] if mail.get("sentido") != "ENVIADA" else datos["para"], "texto": texto,
+            "estado": estado})
+        id_actualizacion = con.execute("SELECT MAX(id) FROM comunicacion_actualizacion WHERE comunicacion_id = ?",
+                                       (comunicacion["id"],)).fetchone()[0]
+        _insertar_mail(con, comunicacion["id"], id_actualizacion, datos)
+    return _con_nombres(con, _leer_comunicacion(con, id_comunicacion))
+
+
+def desvincular_mail(con, id_vinculo, version):
+    """Saca el mail de la comunicación (no se borra: queda anulado). La actualización del hilo, si la hay, se anula
+    aparte."""
+    version = _version(version)
+    with db.transaccion(con):
+        fila = db.leer_fila(con, "comunicacion_mail", {"id": _entero(id_vinculo, "mail")})
+        if fila is None:
+            raise NoEncontrado("No existe ese mail vinculado.")
+        if fila["anulado"]:
+            raise ErrorNegocio("Ese mail ya no está vinculado.")
+        db.actualizar_con_version(con, "comunicacion_mail", {"id": fila["id"]}, version, {"anulado": 1},
+                                  accion="ANULACION")
+    return _con_nombres(con, _leer_comunicacion(con, fila["comunicacion_id"]))
+
+
+def _mails_de(con, ids):
+    mails = {i: [] for i in ids}
+    for i in range(0, len(ids), 500):
+        tanda = ids[i:i + 500]
+        for fila in con.execute("SELECT * FROM comunicacion_mail WHERE anulado = 0 AND comunicacion_id IN (%s) "
+                                "ORDER BY fecha_mail, id" % ",".join("?" * len(tanda)), tanda):
+            m = dict(fila)
+            m["adjuntos"] = json.loads(m["adjuntos"] or "[]")
+            m["enlace"] = enlace_gmail(m["message_id"])
+            mails[m["comunicacion_id"]].append(m)
+    return mails
+
+
+def direcciones_de_proveedor(con, sap):
+    """Mails del proveedor y de sus contactos activos (para buscar en Gmail lo que se habló con él)."""
+    sap = util.sap_sin_ceros(str(sap or ""))
+    textos_mail = [f[0] for f in con.execute("SELECT email FROM proveedor WHERE sap = ?", (sap,))]
+    textos_mail += [f[0] for f in con.execute("SELECT email FROM contacto WHERE sap = ? AND activo = 1", (sap,))]
+    direcciones = []
+    for texto in textos_mail:
+        for d in re.findall(r"[^\s,;<>()\"]+@[^\s,;<>()\"]+", texto or ""):
+            if d.lower() not in direcciones:
+                direcciones.append(d.lower())
+    return direcciones
 
 
 # --- Anotaciones del expediente (pendientes y recordatorios internos) -------------------------

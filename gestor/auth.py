@@ -385,6 +385,12 @@ _CONSULTA_ESCRIBE = [
     ("POST", re.compile(r"/api/tablas/exportar\.xlsx")),
 ]
 
+# Lo que «Solo consulta» no lee aunque sea GET: buscar y leer los mails de la cuenta de Gmail conectada (no son datos
+# del programa; se vinculan desde un usuario contable).
+_CONSULTA_NO_LEE = [
+    ("GET", re.compile(r"/api/correo/mails(/\d+)?")),
+]
+
 # Rutas de la propia sesión: cualquiera con sesión (también si todavía tiene que cambiar la contraseña).
 RUTAS_DE_SESION = {("GET", "/api/sesion"), ("POST", "/api/sesion/salir"), ("POST", "/api/sesion/clave")}
 
@@ -401,5 +407,7 @@ def puede(rol, metodo, ruta):
     if rol == "CONTABLE":
         return True
     if rol == "CONSULTA":
+        if _coincide(_CONSULTA_NO_LEE, metodo, ruta):
+            return False
         return metodo == "GET" or _coincide(_CONSULTA_ESCRIBE, metodo, ruta)
     return False

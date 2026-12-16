@@ -189,6 +189,9 @@ class PruebaPermisos(CasoServidor):
         self.assertEqual((estado, datos["error"]["codigo"]), (403, "sin_permiso"))
         self.assertEqual(mira.pedir("POST", "/api/base/backup", {})[0], 403)
         self.assertEqual(mira.pedir("GET", "/api/usuarios")[0], 403)
+        # Tampoco busca ni lee los mails de la cuenta de Gmail conectada.
+        self.assertEqual(mira.pedir("GET", "/api/correo/mails?texto=factura")[0], 403)
+        self.assertEqual(mira.pedir("GET", "/api/correo/mails/41")[0], 403)
         # Su propia contraseña sí la puede cambiar.
         estado, datos = mira.pedir("POST", "/api/sesion/clave", {"actual": "pase-de-mora-789", "nueva": "otra-frase-de-mora"})
         self.assertEqual(estado, 200, datos)

@@ -795,8 +795,62 @@ def comunicaciones_listar(h, m, cuerpo):
                                                   estado=q.get("estado") or None, efector=_efector_filtro(q.get("efector"))))
 
 
+def _mail_elegido(h, datos):
+    """Lee de Gmail el mail elegido (`mail: {uid, message_id}`): el contenido sale del correo, no del navegador."""
+    elegido = datos.get("mail")
+    if not isinstance(elegido, dict):
+        raise validacion("Elegí un mail de la búsqueda.")
+    try:
+        return correo.leer_mail(h.server.cfg, elegido.get("uid"), str(elegido.get("message_id") or ""))
+    except correo.ErrorCorreo as error:
+        raise ErrorHTTP(422, "negocio", str(error)) from None
+
+
 def comunicacion_crear(h, m, cuerpo):
-    return 200, _ok(negocio.crear_comunicacion(h.conexion(), leer_json(h, cuerpo)))
+    datos = leer_json(h, cuerpo)
+    if isinstance(datos, dict) and datos.get("mail"):
+        datos = dict(datos, mail=_mail_elegido(h, datos))
+    return 200, _ok(negocio.crear_comunicacion(h.conexion(), datos))
+
+
+def correo_mails_buscar(h, m, cuerpo):
+    """Busca mails en Gmail (sin texto y con `sap`, los de y para los mails del proveedor y sus contactos)."""
+    q = _consulta(h)
+    texto = (q.get("texto") or "").strip()
+    sugerida = ""
+    if q.get("sap"):
+        sugerida = correo.consulta_de_direcciones(negocio.direcciones_de_proveedor(h.conexion(), q.get("sap")))
+    if not texto:
+        if not sugerida:
+            return 200, _ok({"consulta": "", "mails": []})
+        texto = sugerida
+    try:
+        mails = correo.buscar_mails(h.server.cfg, texto)
+    except correo.ErrorCorreo as error:
+        raise ErrorHTTP(422, "negocio", str(error)) from None
+    return 200, _ok({"consulta": texto, "cuenta": correo.configuracion(h.server.cfg)["usuario"].lower(),
+                     "mails": [dict(x, enlace=negocio.enlace_gmail(x["message_id"])) for x in mails]})
+
+
+def correo_mail_leer(h, m, cuerpo):
+    """Vista previa del mail antes de vincularlo."""
+    q = _consulta(h)
+    try:
+        datos = correo.leer_mail(h.server.cfg, m.group("uid"), q.get("message_id") or "")
+    except correo.ErrorCorreo as error:
+        raise ErrorHTTP(422, "negocio", str(error)) from None
+    return 200, _ok(dict(datos, enlace=negocio.enlace_gmail(datos["message_id"])))
+
+
+def comunicacion_vincular_mail(h, m, cuerpo):
+    datos = leer_json(h, cuerpo)
+    mail = _mail_elegido(h, datos)
+    return 200, _ok(negocio.vincular_mail(h.conexion(), m.group("id"), datos.get("version"), mail, datos.get("estado") or ""))
+
+
+def comunicacion_desvincular_mail(h, m, cuerpo):
+    datos = leer_json(h, cuerpo)
+    return 200, _ok(negocio.desvincular_mail(h.conexion(), m.group("id"), datos.get("version")))
 
 
 def comunicacion_resolver(h, m, cuerpo):
@@ -1133,6 +1187,8 @@ RUTAS = [
     ("PUT", re.compile(r"/api/correo/config"), correo_config),
     ("POST", re.compile(r"/api/correo/revisar"), correo_revisar),
     ("GET", re.compile(r"/api/correo/oc"), correo_oc_listar),
+    ("GET", re.compile(r"/api/correo/mails"), correo_mails_buscar),
+    ("GET", re.compile(r"/api/correo/mails/(?P<uid>\d+)"), correo_mail_leer),
     ("POST", re.compile(r"/api/correo/adjuntos/(?P<id>\d+)/estado"), correo_adjunto_estado),
     ("GET", re.compile(r"/api/correo/adjuntos/(?P<id>\d+)/pdf"), correo_adjunto_pdf),
     ("POST", re.compile(r"/api/oc/desde-pdf"), oc_nueva_crear),
@@ -1196,6 +1252,8 @@ RUTAS = [
     ("POST", re.compile(r"/api/comunicaciones/(?P<id>\d+)/anular"), comunicacion_anular),
     ("PUT", re.compile(r"/api/comunicaciones/(?P<id>\d+)"), comunicacion_editar),
     ("POST", re.compile(r"/api/comunicaciones/(?P<id>\d+)/actualizaciones"), actualizacion_agregar),
+    ("POST", re.compile(r"/api/comunicaciones/(?P<id>\d+)/mails"), comunicacion_vincular_mail),
+    ("POST", re.compile(r"/api/comunicaciones/mails/(?P<id>\d+)/desvincular"), comunicacion_desvincular_mail),
     ("PUT", re.compile(r"/api/comunicaciones/actualizaciones/(?P<id>\d+)"), actualizacion_editar),
     ("POST", re.compile(r"/api/comunicaciones/actualizaciones/(?P<id>\d+)/anular"), actualizacion_anular),
     ("GET", re.compile(r"/api/proveedores"), proveedores_listar),

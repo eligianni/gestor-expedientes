@@ -8,11 +8,13 @@ se guardan en la carpeta `correo_oc` al lado de la base (la ven las dos PC); la 
 import email
 import email.policy
 import hashlib
+import html
 import imaplib
 import re
 import threading
+from contextlib import contextmanager
 from datetime import date, timedelta
-from email.utils import parseaddr, parsedate_to_datetime
+from email.utils import getaddresses, parseaddr, parsedate_to_datetime
 from pathlib import Path
 
 from gestor import config, db, negocio, oc_pdf, pdf_texto, util
@@ -200,6 +202,170 @@ def buscar_mensajes(conf, conocidos, hoy=None, fabrica=None):
             cliente.logout()
         except Exception:  # noqa: BLE001 — cerrar no debe tapar el error de verdad
             pass
+
+
+# --- Buscar un mail para vincularlo a una comunicación (solo lectura) ---------------------------------------------
+
+MAX_RESULTADOS_MAIL = 25
+MAX_TEXTO_MAIL = 4000
+MAX_BUSQUEDA_MAIL = 200
+
+
+def _fabrica_por_defecto(servidor):
+    return imaplib.IMAP4_SSL(servidor, 993, timeout=60)
+
+
+@contextmanager
+def _sesion(cfg, fabrica=None):
+    """Conexión IMAP abierta y logueada (se cierra siempre). Los errores salen como ErrorCorreo para la usuaria."""
+    conf = configuracion(cfg)
+    if not conf["activo"]:
+        raise ErrorCorreo("Falta configurar el correo (usuario y contraseña de aplicación) en Configuración.")
+    try:
+        cliente = (fabrica or _fabrica_por_defecto)(conf["servidor"])
+    except OSError as error:
+        raise ErrorCorreo("No se pudo conectar con %s. Revisá la conexión a internet (detalle: %s)."
+                          % (conf["servidor"], error)) from None
+    try:
+        try:
+            cliente.login(conf["usuario"], conf["clave"])
+        except imaplib.IMAP4.error:
+            raise ErrorCorreo("Gmail rechazó el usuario o la contraseña de aplicación. Revisalos en Configuración.") from None
+        yield cliente, conf
+    except (imaplib.IMAP4.error, OSError) as error:
+        raise ErrorCorreo("Error al leer el correo: %s" % error) from None
+    finally:
+        try:
+            cliente.logout()
+        except Exception:  # noqa: BLE001 — cerrar no debe tapar el error de verdad
+            pass
+
+
+_LINEA_LIST = re.compile(rb'^\((?P<marcas>[^)]*)\)\s+(?:"[^"]*"|NIL)\s+(?P<nombre>.+)$')
+
+
+def _carpeta_todos(cliente, conf):
+    """«Todos» de Gmail (marca especial \\All; el nombre cambia con el idioma de la cuenta). Si no está, la configurada."""
+    estado, lineas = cliente.list()
+    if estado == "OK":
+        for linea in lineas or []:
+            m = _LINEA_LIST.match(linea if isinstance(linea, bytes) else b"")
+            if m is not None and b"\\all" in m.group("marcas").lower():
+                nombre = m.group("nombre").decode("utf-8", "replace").strip()
+                return nombre if nombre.startswith('"') else '"%s"' % nombre
+    return '"%s"' % conf["carpeta"]
+
+
+def _abrir_todos(cliente, conf):
+    carpeta = _carpeta_todos(cliente, conf)
+    _ok(cliente.select(carpeta, readonly=True), "abrir la carpeta de todos los mails")
+    return carpeta
+
+
+def _direcciones(valor):
+    return ", ".join(d for _, d in getaddresses([str(valor or "")]) if d)
+
+
+def _cabecera_mail(cabecera, uid):
+    return {
+        "uid": uid,
+        "message_id": str(cabecera.get("Message-ID") or "").strip(),
+        "asunto": str(cabecera.get("Subject") or "").strip() or "(sin asunto)",
+        "de": str(cabecera.get("From") or "").strip(),
+        "de_direccion": parseaddr(str(cabecera.get("From") or ""))[1].lower(),
+        "para": _direcciones(cabecera.get("To")),
+        "fecha": _fecha_mail(cabecera),
+    }
+
+
+def consulta_de_direcciones(direcciones):
+    """Búsqueda de Gmail con los mails de y para esas direcciones: {from:a to:a from:b to:b} (las llaves son «o»)."""
+    partes = []
+    for d in direcciones:
+        d = str(d or "").strip().lower()
+        if re.fullmatch(r"[^\s@{}()\"]+@[^\s@{}()\"]+", d) and "from:%s" % d not in partes:
+            partes.extend(["from:%s" % d, "to:%s" % d])
+    return "{%s}" % " ".join(partes) if partes else ""
+
+
+def buscar_mails(cfg, texto, limite=MAX_RESULTADOS_MAIL, fabrica=None):
+    """Los mails más nuevos (hasta `limite`) que encuentra la búsqueda de Gmail (la misma sintaxis del buscador:
+    «from:…», «subject:…», palabras). Solo encabezados; no marca nada como leído."""
+    texto = " ".join(str(texto or "").split())
+    if not texto:
+        raise ErrorCorreo("Escribí qué buscar en el correo (una dirección, una palabra del asunto, la factura…).")
+    if len(texto) > MAX_BUSQUEDA_MAIL:
+        raise ErrorCorreo("La búsqueda es demasiado larga.")
+    with _sesion(cfg, fabrica) as (cliente, conf):
+        _abrir_todos(cliente, conf)
+        cliente.literal = texto.encode("utf-8")  # va como literal: admite tildes y comillas
+        datos = _ok(cliente.uid("SEARCH", "CHARSET", "UTF-8", "X-GM-RAW"), "la búsqueda")
+        uids = sorted((u.decode("ascii") for u in (datos[0] or b"").split()), key=int) if datos else []
+        uids = uids[-limite:]
+        if not uids:
+            return []
+        mails = []
+        for uid, contenido in _partes(_ok(cliente.uid("FETCH", ",".join(uids),
+                                                       "(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID SUBJECT FROM TO DATE)])"),
+                                           "leer los encabezados")):
+            mails.append(_cabecera_mail(email.message_from_bytes(contenido or b"", policy=email.policy.default), uid))
+        mails.sort(key=lambda m: (m["fecha"], int(m["uid"] or 0)), reverse=True)
+        return mails
+
+
+_CITA = re.compile(r"^\s*(?:(?:El|On)\s.+(?:escribió|wrote)\s*:|-{2,}\s*(?:Original Message|Mensaje original|Forwarded message|"
+                   r"Mensaje reenviado)\s*-{2,})\s*$", re.IGNORECASE)
+
+
+def texto_del_mail(mensaje):
+    """El texto del mail sin lo citado de los mails anteriores, recortado a MAX_TEXTO_MAIL."""
+    parte = mensaje.get_body(preferencelist=("plain", "html"))
+    if parte is None:
+        return ""
+    try:
+        contenido = parte.get_content()
+    except (LookupError, ValueError):
+        contenido = (parte.get_payload(decode=True) or b"").decode("utf-8", "replace")
+    if parte.get_content_type() == "text/html":
+        contenido = re.sub(r"(?is)<(script|style)\b.*?</\1>", "", contenido)
+        contenido = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</tr>", "\n", contenido)
+        contenido = html.unescape(re.sub(r"<[^>]+>", "", contenido))
+    lineas = []
+    for linea in contenido.replace("\r\n", "\n").split("\n"):
+        if _CITA.match(linea):
+            break
+        if linea.lstrip().startswith(">"):
+            continue
+        lineas.append(linea.rstrip())
+    texto = re.sub(r"\n{3,}", "\n\n", "\n".join(lineas)).strip()
+    return texto if len(texto) <= MAX_TEXTO_MAIL else texto[:MAX_TEXTO_MAIL].rstrip() + "…"
+
+
+def _nombres_adjuntos(mensaje):
+    return [Path(p.get_filename()).name for p in mensaje.walk() if not p.is_multipart() and p.get_filename()]
+
+
+def leer_mail(cfg, uid, message_id="", fabrica=None):
+    """Un mail elegido de la búsqueda: encabezados, texto (sin lo citado), nombres de los adjuntos y si lo mandó la
+    cuenta conectada (ENVIADA) o lo recibió (RECIBIDA). Con `message_id`, confirma que sea el mismo mail."""
+    uid = str(uid or "").strip()
+    if not uid.isdigit():
+        raise ErrorCorreo("Elegí un mail de la búsqueda.")
+    with _sesion(cfg, fabrica) as (cliente, conf):
+        _abrir_todos(cliente, conf)
+        partes = _partes(_ok(cliente.uid("FETCH", uid, "(BODY.PEEK[])"), "leer el mail"))
+        if not partes:
+            raise ErrorCorreo("Ese mail ya no está en el correo. Volvé a buscarlo.")
+        mensaje = email.message_from_bytes(partes[0][1] or b"", policy=email.policy.default)
+        datos = _cabecera_mail(mensaje, uid)
+        if message_id and datos["message_id"] != message_id:
+            raise ErrorCorreo("El mail cambió desde la búsqueda. Volvé a buscarlo.")
+        if not datos["message_id"]:
+            raise ErrorCorreo("Ese mail no tiene identificador (Message-ID) y no se puede vincular.")
+        datos["texto"] = texto_del_mail(mensaje)
+        datos["adjuntos"] = _nombres_adjuntos(mensaje)
+        datos["sentido"] = "ENVIADA" if datos["de_direccion"] == conf["usuario"].lower() else "RECIBIDA"
+        return datos
 
 
 def numero_de_pdf(contenido):

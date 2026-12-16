@@ -194,7 +194,8 @@ CREATE TABLE IF NOT EXISTS comunicacion (
   motivo_anulacion TEXT NOT NULL DEFAULT '',
   usuario TEXT NOT NULL DEFAULT '',
   creado TEXT NOT NULL,
-  version INTEGER NOT NULL DEFAULT 1
+  version INTEGER NOT NULL DEFAULT 1,
+  urgente INTEGER NOT NULL DEFAULT 0 CHECK (urgente IN (0, 1))
 );
 
 CREATE TABLE IF NOT EXISTS contacto (
@@ -259,6 +260,22 @@ CREATE TABLE IF NOT EXISTS correo_adjunto (
   version INTEGER NOT NULL DEFAULT 1
 );
 
+CREATE TABLE IF NOT EXISTS comunicacion_mail (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  comunicacion_id INTEGER NOT NULL REFERENCES comunicacion (id),
+  actualizacion_id INTEGER REFERENCES comunicacion_actualizacion (id),
+  message_id TEXT NOT NULL,
+  de TEXT NOT NULL DEFAULT '',
+  para TEXT NOT NULL DEFAULT '',
+  asunto TEXT NOT NULL DEFAULT '',
+  fecha_mail TEXT NOT NULL DEFAULT '',
+  adjuntos TEXT NOT NULL DEFAULT '[]',
+  anulado INTEGER NOT NULL DEFAULT 0 CHECK (anulado IN (0, 1)),
+  usuario TEXT NOT NULL DEFAULT '',
+  creado TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1
+);
+
 CREATE TABLE IF NOT EXISTS usuario (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   nombre_usuario TEXT NOT NULL UNIQUE,
@@ -282,6 +299,7 @@ CREATE TABLE IF NOT EXISTS acceso (
 
 CREATE INDEX IF NOT EXISTS ix_acceso_usuario ON acceso (nombre_usuario, resultado, fecha);
 CREATE INDEX IF NOT EXISTS ix_acceso_ip ON acceso (ip, resultado, fecha);
+CREATE INDEX IF NOT EXISTS ix_comunicacion_mail ON comunicacion_mail (comunicacion_id);
 CREATE INDEX IF NOT EXISTS ix_correo_adjunto_sha ON correo_adjunto (sha256);
 CREATE INDEX IF NOT EXISTS ix_correo_adjunto_estado ON correo_adjunto (estado);
 CREATE INDEX IF NOT EXISTS ix_anotacion_expediente ON anotacion (expediente_id, estado);
@@ -291,7 +309,13 @@ CREATE INDEX IF NOT EXISTS ix_comunicacion_estado ON comunicacion (estado, fecha
 CREATE INDEX IF NOT EXISTS ix_contacto_sap ON contacto (sap);
 """
 TABLAS_SEGUIMIENTO = ("comunicacion", "contacto", "comunicacion_actualizacion", "anotacion", "oc_area", "correo_adjunto",
-                      "usuario")
+                      "comunicacion_mail", "usuario")
+
+# Columnas sumadas después a tablas de seguimiento que ya existen en las bases en uso: (tabla, columna, definición).
+# CREATE TABLE IF NOT EXISTS no las agrega a una tabla vieja; `inicializar` las suma con ALTER TABLE si faltan.
+COLUMNAS_AGREGADAS = (
+    ("comunicacion", "urgente", "INTEGER NOT NULL DEFAULT 0 CHECK (urgente IN (0, 1))"),
+)
 
 # Lista blanca de nombres dinámicos: se llena al inicializar con PRAGMA table_info.
 COLUMNAS = {}
@@ -356,6 +380,18 @@ def _validar_columnas(con, tabla, nombres):
             raise ValueError("Columna desconocida %s.%s" % (tabla, nombre))
 
 
+def _agregar_columnas(con):
+    """Suma a una base existente las columnas de `COLUMNAS_AGREGADAS` que le falten (nombres fijos del código)."""
+    for tabla, columna, definicion in COLUMNAS_AGREGADAS:
+        existentes = {fila["name"] for fila in con.execute("PRAGMA table_info(%s)" % tabla)}
+        if columna not in existentes:
+            try:
+                con.execute("ALTER TABLE %s ADD COLUMN %s %s" % (tabla, columna, definicion))
+            except sqlite3.OperationalError as error:  # la otra PC la agregó al mismo tiempo
+                if "duplicate column" not in str(error).lower():
+                    raise
+
+
 def inicializar(ruta, parametros_iniciales):
     """Crea la base si falta (esquema, user_version, config sembrada). Idempotente."""
     ruta = Path(ruta)
@@ -364,6 +400,7 @@ def inicializar(ruta, parametros_iniciales):
     try:
         con.executescript(ESQUEMA)
         con.executescript(ESQUEMA_SEGUIMIENTO)
+        _agregar_columnas(con)
         con.execute("PRAGMA user_version = %d" % VERSION_ESQUEMA)
         _cargar_columnas(con)
         with transaccion(con):

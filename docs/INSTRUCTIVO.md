@@ -1,13 +1,12 @@
 # Gestor de expedientes de pago — instructivo
 
-Programa para las OC, los consumos y los expedientes de pago del HBI y del CASPH. Sin internet. Corre en cada PC con la
-base compartida o, instalado en el servidor (`docs/SERVIDOR.md`), cada una entra con su usuario y contraseña.
+Programa para las OC, los consumos y los expedientes de pago del HBI y del CASPH. Corre en cada PC con la base
+compartida o, instalado en el servidor (`docs/SERVIDOR.md`), cada una entra con su usuario y contraseña.
 
 ## Instalar Python
 
 1. Descargar Python 3.10 o superior (recomendado el último 3.x) desde https://www.python.org/downloads/windows/.
-2. En el instalador, tildar **Add python.exe to PATH** y elegir **Install Now**.
-3. No hay que instalar nada más: el programa usa solo lo que trae Python.
+2. En el instalador, tildar **Add python.exe to PATH** y elegir **Install Now**. No hace falta instalar nada más.
 
 ## Abrir el programa
 
@@ -88,17 +87,18 @@ abre el registro. **‹ Atrás** (Alt ←) vuelve a donde estabas y **☰ Oculta
   en cada PC: Configuración → **Correo para las «NOTIFICACION OC»**: la cuenta de Gmail y una **contraseña de aplicación**
   (Google → Seguridad → Verificación en dos pasos → Contraseñas de aplicaciones: da 16 letras). Esa clave queda solo en esa
   PC, no en la base compartida. **Probar ahora** confirma que entra.
-- El programa solo lee el correo: no borra, no mueve y no marca nada como leído. Mientras está abierto lo revisa cada 15
-  minutos (se puede cambiar) y guarda los PDF en la carpeta `correo_oc`, al lado de la base.
+- Solo lee el correo (no borra, no mueve ni marca como leído); lo revisa cada 15 minutos y guarda los PDF en `correo_oc`.
 - En **Órdenes de compra** aparece la bandeja **OC recibidas por mail**: **Revisar y crear** (OC nueva) o **Comparar** (OC que
   ya está) abren la misma ventana de «Nueva OC» para confirmar los datos; nada se da de alta sin confirmar. **Descartar** la
   saca de la bandeja (el mail sigue en el correo). El mismo PDF reenviado no se repite.
+- **Comunicaciones**: **✉ Elegir un mail de Gmail…** (al crear) o **✉ Vincular un mail** (en el hilo) buscan en todo el
+  correo, como el buscador de Gmail; el mail queda con **Abrir en Gmail**. **! Urgente** la pone primera y, si queda
+  pendiente, sale en Inicio desde el primer día.
 
 ### Área a cargo de cada OC
 
-- Sale sola del **Contacto de entrega** del PDF de la OC: si el correo (o, si no, el nombre y apellido) es de un responsable
-  de un área, la OC es de esa área. Los responsables se editan en Configuración → **Áreas a cargo de las OC** (por ahora,
-  Mantenimiento). Se puede agregar otra área con sus responsables.
+- Sale sola del **Contacto de entrega** del PDF de la OC (correo o nombre de un responsable del área). Los responsables
+  se editan en Configuración → **Áreas a cargo de las OC** (por ahora, Mantenimiento); se puede agregar otra área.
 - En Órdenes de compra se filtra por **Área a cargo** (también «Sin área»: las que todavía no tienen el PDF cargado) y el
   área aparece como etiqueta. En la ficha, el lápiz al lado del área la cambia a mano si no corresponde.
 
