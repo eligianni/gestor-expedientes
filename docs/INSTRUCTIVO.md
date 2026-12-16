@@ -1,12 +1,12 @@
 # Gestor de expedientes de pago — instructivo
 
-Programa local para las OC, los consumos y los expedientes de pago del HBI y del CASPH; cada PC lo corre con la base compartida.
+Programa para las OC, los consumos y los expedientes de pago del HBI y del CASPH. Corre en cada PC con la base
+compartida o, instalado en el servidor (`docs/SERVIDOR.md`), cada una entra con su usuario y contraseña.
 
 ## Instalar Python
 
 1. Descargar Python 3.10 o superior (recomendado el último 3.x) desde https://www.python.org/downloads/windows/.
-2. En el instalador, tildar **Add python.exe to PATH** y elegir **Install Now**.
-3. No hay que instalar nada más: el programa usa solo lo que trae Python.
+2. En el instalador, tildar **Add python.exe to PATH** y elegir **Install Now**. No hace falta instalar nada más.
 
 ## Abrir el programa
 
