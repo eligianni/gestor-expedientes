@@ -194,3 +194,22 @@ def flujo_por_api(servidor, nombre):
     exp = _ok(servidor.put("/api/expedientes/%d/gde" % exp["id"], {"version": exp["version"], "gde": {"expediente": datos["ex"]}}),
               "números GDE")
     return exp["id"]
+
+
+def entrega_enviada(con, fecha="2026-10-05", pase_antes=False):
+    """EFIA firmado con todos los IF en una entrega HBI enviada; devuelve (expediente, entrega)."""
+    exp = armar_expediente_efia(con)
+    for estado in ("CONTROLADO", "EN_FIRMA", "FIRMADO"):
+        exp = negocio.cambiar_estado(con, exp["id"], exp["version"], estado)
+    gde = {clave: "IF-2026-1000000%d-INSSJP-GESP#INSSJP" % i for i, clave in enumerate(
+        ("factura", "sii", "cv", "vale_hoja", "autorizacion"))}
+    gde["remitos"] = {r["numero"]: "RM-2026-10000009-INSSJP-GESP#INSSJP" for r in exp["datos"]["remitos"]}
+    exp = negocio.tramitar(con, exp["id"], exp["version"], "gde", {"gde": gde})
+    if pase_antes:
+        exp = negocio.tramitar(con, exp["id"], exp["version"], "pase", {"gde": "IF-2026-10000008-INSSJP-GESP#INSSJP"})
+    else:
+        exp = negocio.tramitar(con, exp["id"], exp["version"], "gde", {"gde": {"contabilizacion": "IF-2026-10000008-INSSJP-GESP#INSSJP"}})
+    entrega = negocio.crear_entrega(con, "HBI")
+    entrega = negocio.asignar_a_entrega(con, entrega["id"], entrega["version"], [exp["id"]])
+    entrega = negocio.enviar_entrega(con, entrega["id"], entrega["version"], fecha)
+    return negocio.obtener_expediente(con, exp["id"]), entrega

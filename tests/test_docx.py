@@ -69,7 +69,7 @@ class PruebaDocx(ayudas.CasoConServidor):
         self.assertEqual(resp.estado, 200, resp.cuerpo[:300])
         self.assertEqual(resp.cabeceras["Content-Type"],
                          "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-        self.assertIn("filename*=UTF-8''08-26%20-%20CERTIFICADO%20DE%20VALIDACI%C3%93N", resp.cabeceras["Content-Disposition"])
+        self.assertIn("filename*=UTF-8''HBI%20-%2008-26%20-%20CERTIFICADO%20DE%20VALIDACI%C3%93N", resp.cabeceras["Content-Disposition"])
         self.assertTrue(resp.cabeceras["Content-Disposition"].endswith(".docx"))
         texto = _texto(resp.cuerpo)
         for esperado in ("GRUPO EFIA S.R.L.", "4500555861", "77170", "195-2025", "Servicios", "Mensual",

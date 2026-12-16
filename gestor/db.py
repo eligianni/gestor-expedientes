@@ -297,6 +297,13 @@ CREATE TABLE IF NOT EXISTS acceso (
   detalle TEXT NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS clave_especial (
+  nombre TEXT PRIMARY KEY,
+  clave_hash TEXT NOT NULL,
+  actualizado TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1
+);
+
 CREATE INDEX IF NOT EXISTS ix_acceso_usuario ON acceso (nombre_usuario, resultado, fecha);
 CREATE INDEX IF NOT EXISTS ix_acceso_ip ON acceso (ip, resultado, fecha);
 CREATE INDEX IF NOT EXISTS ix_comunicacion_mail ON comunicacion_mail (comunicacion_id);
@@ -309,7 +316,7 @@ CREATE INDEX IF NOT EXISTS ix_comunicacion_estado ON comunicacion (estado, fecha
 CREATE INDEX IF NOT EXISTS ix_contacto_sap ON contacto (sap);
 """
 TABLAS_SEGUIMIENTO = ("comunicacion", "contacto", "comunicacion_actualizacion", "anotacion", "oc_area", "correo_adjunto",
-                      "comunicacion_mail", "usuario")
+                      "comunicacion_mail", "usuario", "clave_especial")
 
 # Columnas sumadas después a tablas de seguimiento que ya existen en las bases en uso: (tabla, columna, definición).
 # CREATE TABLE IF NOT EXISTS no las agrega a una tabla vieja; `inicializar` las suma con ALTER TABLE si faltan.
@@ -494,6 +501,13 @@ def registrar_acceso(con, nombre_usuario, ip, resultado, detalle=""):
                 (ahora_utc(), nombre_usuario or "", ip or "", resultado, detalle or ""))
 
 
+def _sin_secretos(fila):
+    """El historial de cambios nunca guarda resúmenes de contraseñas."""
+    if isinstance(fila, dict) and "clave_hash" in fila:
+        return dict(fila, clave_hash="(oculta)")
+    return fila
+
+
 def registrar_evento(con, accion, tabla, clave, antes, despues):
     """Agrega una fila a `evento`; se llama dentro de la transacción del cambio."""
     con.execute(
@@ -505,8 +519,8 @@ def registrar_evento(con, accion, tabla, clave, antes, despues):
             accion,
             tabla,
             _json(clave),
-            None if antes is None else _json(antes),
-            None if despues is None else _json(despues),
+            None if antes is None else _json(_sin_secretos(antes)),
+            None if despues is None else _json(_sin_secretos(despues)),
         ),
     )
 

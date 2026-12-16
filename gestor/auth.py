@@ -297,6 +297,61 @@ def accesos_recientes(con, limite=200):
     return [dict(f) for f in filas]
 
 
+# --- Permiso especial (deshacer el envío de una entrega) -----------------------
+
+CLAVE_DESHACER_ENVIO = "deshacer_envio"
+# En el registro de accesos, los intentos con la clave especial (modo local) van con este «usuario».
+_ACCESO_CLAVE_ESPECIAL = "(clave especial)"
+MENSAJE_CLAVE_ESPECIAL = "La contraseña no es correcta."
+
+
+def hay_clave_especial(con, nombre=CLAVE_DESHACER_ENVIO):
+    return con.execute("SELECT 1 FROM clave_especial WHERE nombre = ?", (nombre,)).fetchone() is not None
+
+
+def guardar_clave_especial(con, nueva, actual=None, nombre=CLAVE_DESHACER_ENVIO, ip=""):
+    """Define (o cambia, con la actual) la contraseña especial del modo local. Solo se guarda su resumen."""
+    validar_clave_nueva(nueva)
+    fila = con.execute("SELECT * FROM clave_especial WHERE nombre = ?", (nombre,)).fetchone()
+    if fila is not None and actual is not False:
+        _verificar_con_bloqueo(con, _ACCESO_CLAVE_ESPECIAL, actual, fila["clave_hash"], ip, "cambiar la clave especial")
+    with db.transaccion(con):
+        if fila is None:
+            db.insertar(con, "clave_especial", {"nombre": nombre, "clave_hash": hash_clave(nueva), "actualizado": db.ahora_utc()})
+        else:
+            db.actualizar_con_version(con, "clave_especial", {"nombre": nombre}, fila["version"],
+                                      {"clave_hash": hash_clave(nueva), "actualizado": db.ahora_utc()})
+        db.registrar_acceso(con, _ACCESO_CLAVE_ESPECIAL, ip, "CAMBIO_CLAVE", nombre)
+
+
+def _verificar_con_bloqueo(con, quien, clave, guardado, ip, para):
+    """Verifica una contraseña contando los fallidos de `quien` (5 en 15 minutos bloquean)."""
+    if _bloqueado_hasta(con, quien) is not None or _ip_frenada(con, ip):
+        with db.transaccion(con):
+            db.registrar_acceso(con, quien, ip, "BLOQUEADO", para)
+        raise ErrorAcceso("Demasiados intentos fallidos. Esperá %d minutos." % MINUTOS_BLOQUEO)
+    if not verificar_clave(clave if isinstance(clave, str) else "", guardado):
+        with db.transaccion(con):
+            db.registrar_acceso(con, quien, ip, "FALLIDO", para)
+        raise ErrorAcceso(MENSAJE_CLAVE_ESPECIAL)
+
+
+def confirmar_permiso_especial(con, usuario, clave, ip="", para="deshacer el envío de una entrega"):
+    """Pide la contraseña antes de una acción delicada. En el servidor, la propia de la administradora (la ruta ya es
+    solo de ADMIN); en el modo local, la clave especial definida en Configuración."""
+    if usuario is not None:
+        if usuario.get("rol") != "ADMIN":
+            raise ErrorAcceso("Esto lo puede hacer solo una administradora.")
+        fila = con.execute("SELECT clave_hash FROM usuario WHERE id = ?", (usuario["id"],)).fetchone()
+        _verificar_con_bloqueo(con, usuario["nombre_usuario"], clave, fila["clave_hash"] if fila is not None else _hash_falso(),
+                               ip, para)
+        return
+    fila = con.execute("SELECT clave_hash FROM clave_especial WHERE nombre = ?", (CLAVE_DESHACER_ENVIO,)).fetchone()
+    if fila is None:
+        raise ErrorAcceso("Primero definí la contraseña especial en Configuración.")
+    _verificar_con_bloqueo(con, _ACCESO_CLAVE_ESPECIAL, clave, fila["clave_hash"], ip, para)
+
+
 # --- Sesiones en memoria -----------------------------------------------------
 
 def _resumen_token(token):
@@ -376,6 +431,8 @@ _SOLO_ADMIN = [
     ("POST", re.compile(r"/api/importar/centralizadas/.*")),
     ("GET", re.compile(r"/api/usuarios.*")),
     ("POST", re.compile(r"/api/usuarios.*")),
+    ("POST", re.compile(r"/api/entregas/\d+/deshacer-envio")),
+    ("PUT", re.compile(r"/api/clave-especial")),
     ("PUT", re.compile(r"/api/usuarios.*")),
     ("GET", re.compile(r"/api/accesos")),
 ]

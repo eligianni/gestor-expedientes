@@ -36,6 +36,13 @@ class PruebaEntregas(ayudas.CasoConServidor):
                                               {"version": entrega["version"], "expedientes": [exp["id"]]}))
         return exp, entrega
 
+    def _todos_los_if(self, id_exp):
+        exp = self._ok(self.servidor.get("/api/expedientes/%d" % id_exp))
+        gde = {clave: "IF-2026-1000000%d-INSSJP-GESP#INSSJP" % i for i, clave in enumerate(
+            ("factura", "sii", "cv", "vale_hoja", "autorizacion", "contabilizacion"))}
+        gde["remitos"] = {r["numero"]: "RM-2026-10000009-INSSJP-GESP#INSSJP" for r in exp["datos"]["remitos"]}
+        self._ok(self.servidor.put("/api/expedientes/%d/gde" % id_exp, {"version": exp["version"], "gde": gde}))
+
     def test_numero_correlativo_por_efector(self):
         primera, segunda, casph = self._nueva(), self._nueva(nombre="Semana 2"), self._nueva("CASPH")
         self.assertEqual([primera["numero"], segunda["numero"], casph["numero"]], [1, 2, 1])
@@ -71,6 +78,12 @@ class PruebaEntregas(ayudas.CasoConServidor):
         self.assertEqual([e["id"] for e in entrega["expedientes"]], [exp["id"]])
         vieja = self.servidor.post("/api/entregas/%d/enviar" % entrega["id"], {"version": 1, "fecha": "2026-10-05"})
         self.assertEqual(vieja.estado, 409)
+        # Enviar da el pase: sin todos los IF no se puede.
+        sin_if = self.servidor.post("/api/entregas/%d/enviar" % entrega["id"], {"version": entrega["version"], "fecha": "2026-10-05"})
+        self.assertEqual(sin_if.estado, 422)
+        self.assertIn("constancia de contabilización", sin_if.json()["error"]["mensaje"])
+        self.assertEqual(self._ok(self.servidor.get("/api/entregas/%d" % entrega["id"]))["estado"], "ABIERTA")
+        self._todos_los_if(exp["id"])
         enviada = self._ok(self.servidor.post("/api/entregas/%d/enviar" % entrega["id"],
                                               {"version": entrega["version"], "fecha": "05/10/2026"}))
         self.assertEqual((enviada["estado"], enviada["fecha_envio"]), ("ENVIADA", "2026-10-05"))
@@ -78,6 +91,7 @@ class PruebaEntregas(ayudas.CasoConServidor):
         self.assertEqual(expediente["estado"], "ENVIADO")
         ultimo = expediente["datos"]["historial"][-1]
         self.assertEqual((ultimo["estado"], ultimo["desde"], ultimo["entrega"]), ("ENVIADO", "FIRMADO", "HBI 1"))
+        self.assertEqual(expediente["datos"]["tramite"]["pase"], "2026-10-05")  # el pase con la fecha de envío
         otra = self.servidor.post("/api/entregas/%d/asignar" % entrega["id"],
                                   {"version": enviada["version"], "expedientes": [exp["id"]]})
         self.assertEqual(otra.estado, 422)

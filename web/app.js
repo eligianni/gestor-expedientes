@@ -4430,28 +4430,88 @@ async function pintarPasoGde() {
       el("div", { clase: "acciones" }, el("button", { type: "submit", texto: "Guardar números GDE" }), botonSiguiente())));
 }
 
-// 8. Ingreso de la factura en SAP (sin transacción): con el N° de expediente y la fecha de la factura.
+// 7. Ingreso de la factura en SAP (MIRO): solapas en el orden de la transacción y, al guardar, los N° de documento.
+const SOLAPAS_FACTURA_SAP = ["Datos básicos", "Pago", "Detalle", "Al guardar"];
+let solapaFacturaSap = 0;
+const sapPaso = { expediente: null, clave: null, textos: null };  // solapa por expediente y textos de esta versión
+
 async function pintarPasoFacturaSap() {
   const contenedor = document.getElementById("asistente-paso-12");
-  cargando(contenedor);
-  const textos = await textosTramite();
-  if (!textos) { vaciar(contenedor); return; }
-  const tramite = expEstado.exp.datos.tramite || {};
+  const exp = expEstado.exp;
+  if (sapPaso.expediente !== exp.id) { sapPaso.expediente = exp.id; solapaFacturaSap = 0; }
+  const clave = exp.id + ":" + exp.version;
+  if (sapPaso.clave !== clave) {
+    cargando(contenedor);
+    const leidos = await textosTramite();
+    if (!leidos) { vaciar(contenedor); return; }
+    Object.assign(sapPaso, { clave, textos: leidos });
+  }
+  const textos = sapPaso.textos;
+  const tramite = exp.datos.tramite || {};
   const f = textos.factura_sap;
   const partes = [el("h3", { texto: tituloPaso(12) })];
   if (!f) {
     partes.push(avisoFalta(textos.factura_sap_error));
-  } else {
-    if (f.aviso_largo) partes.push(avisoFalta(f.aviso_largo));
-    if (f.falta_fecha_sii) partes.push(avisoFalta(f.falta_fecha_sii));
-    // En el orden de la planilla de carga en SAP (igual que la hoja «Factura SAP» del Excel de la entrega).
-    const exp = expEstado.exp;
-    const factura = exp.datos.factura || {};
-    partes.push(tablaDatosSap(exp.oc, exp.razon_social, exp.sap,
-      (factura.numero || exp.factura || "").replace(/[\s-]/g, "").toUpperCase(), factura.centavos, f));
+    partes.push(marcaHecho("factura_sap", tramite.factura_sap, "Marcar factura ingresada en SAP", "Factura ingresada en SAP"));
+    vaciar(contenedor, ...partes);
+    return;
   }
-  partes.push(marcaHecho("factura_sap", tramite.factura_sap, "Marcar factura ingresada en SAP", "Factura ingresada en SAP"));
+  const factura = (((exp.datos.factura || {}).numero) || exp.factura || "").replace(/[\s-]/g, "").toUpperCase();
+  if (tramite.factura_sap) {
+    partes.push(el("div", { clase: "acciones" },
+      el("span", { clase: "pastilla pastilla-exito", texto: "Factura ingresada en SAP el " + fechaCorta(tramite.factura_sap)
+        + (documentosSap(tramite) ? " · " + documentosSap(tramite) : "") }),
+      el("button", { type: "button", clase: "secundario", texto: "Desmarcar",
+        onclick: () => tramitar("factura_sap", { hecho: false }, "Marca quitada.") }), botonSiguiente()));
+  }
+  const ir = (i) => { solapaFacturaSap = i; pintarPasoFacturaSap(); };
+  partes.push(el("div", { clase: "solapas solapas-sap", role: "tablist", "aria-label": "Ingreso de la factura en SAP" },
+    ...SOLAPAS_FACTURA_SAP.map((t, i) => el("button", { type: "button", role: "tab", texto: (i + 1) + ". " + t,
+      "aria-selected": solapaFacturaSap === i ? "true" : "false", onclick: () => ir(i) }))));
+  const panel = [el("p", { clase: "resumen-sap" },
+    el("span", { texto: "Proveedor " }), el("b", { texto: exp.razon_social || "—" }),
+    el("span", { texto: " · N° " }), el("b", { texto: exp.sap || "—" }),
+    el("span", { texto: " · FC " }), el("b", { texto: factura || "—" }))];
+  const siguiente = el("div", { clase: "acciones" }, el("button", { type: "button", clase: "secundario",
+    texto: "Siguiente solapa ›", onclick: () => ir(solapaFacturaSap + 1) }));
+  if (solapaFacturaSap === 0) {
+    if (f.aviso_largo) panel.push(avisoFalta(f.aviso_largo));
+    if (f.falta_fecha_sii) panel.push(avisoFalta(f.falta_fecha_sii));
+    panel.push(tablaSap([["Fecha factura", f.fecha_documento], ["Referencia (N° FC)", factura],
+      ["Fecha contab.", f.fecha_contabilizacion], ["Importe", importeSap((exp.datos.factura || {}).centavos)],
+      ["Texto (" + f.largo_texto + " caracteres)", f.texto], "Referencia a pedido", ["Pedido (OC)", exp.oc || ""]]), siguiente);
+  } else if (solapaFacturaSap === 1) {
+    panel.push(tablaSap([["Cond. pago", "NT60"], ["Vía pago", "5"], ["Bloq. pago", "2"]]), siguiente);
+  } else if (solapaFacturaSap === 2) {
+    panel.push(tablaSap([["Clase doc.", f.clase], ["División", "9900"], ["Asignación", f.asignacion],
+      ["Texto cabecera", f.txt_cabecera_ingreso], ["Núm Exp GDE", exPlanilla(f.expediente)]]), siguiente);
+  } else {
+    const compras = entrada(tramite.factura_sap_doc || "", { id: "fsap-paso", clase: "mono", inputmode: "numeric", autocomplete: "off" });
+    const contable = entrada(tramite.factura_sap_doc_contable || "", { id: "fsapc-paso", clase: "mono", inputmode: "numeric", autocomplete: "off" });
+    panel.push(el("form", { clase: "formulario", novalidate: true, onsubmit: (e) => {
+      e.preventDefault();
+      tramitar("factura_doc", { documento: compras.value.trim(), documento_contable: contable.value.trim() },
+        "Factura ingresada en SAP: documentos guardados.");
+    } },
+    el("p", { texto: "Al guardar la factura en SAP, cargá los números que da SAP:" }),
+    el("div", { clase: "campos-sap" },
+      campoFormulario("fsap-paso", "N° doc. compras", compras),
+      campoFormulario("fsapc-paso", "N° doc. contable (opcional)", contable, "Se puede cargar después.")),
+    tablaSap(["Después, en «Texto cabecera» (en lugar de los ceros)", ["Texto cabecera", f.txt_cabecera]]),
+    el("div", { clase: "acciones" }, el("button", { type: "submit",
+      texto: tramite.factura_sap ? "Guardar los números" : "Guardar: factura ingresada en SAP" }))));
+  }
+  partes.push(el("div", { clase: "panel panel-sap", role: "tabpanel" }, ...panel));
   vaciar(contenedor, ...partes);
+}
+
+/** Filas `[rótulo, valor]` para copiar a SAP; un texto suelto es un subtítulo. */
+function tablaSap(filas) {
+  return el("table", { clase: "tabla-sap" }, el("tbody", {}, ...filas.map((x) => typeof x === "string"
+    ? el("tr", {}, el("td", { colspan: "3", clase: "subtitulo-sap", texto: x }))
+    : el("tr", {}, el("th", { scope: "row", texto: x[0] }), el("td", { clase: "mono", texto: x[1] || "—" }),
+      el("td", {}, el("button", { type: "button", clase: "secundario boton-copiar-sap", texto: "Copiar",
+        "aria-label": "Copiar " + x[0], disabled: !x[1], onclick: () => copiarTexto(x[1]) }))))));
 }
 
 /** Botón para corregir un N° GDE cargado por error: lo quita (con confirmación) y vuelve a «en proceso de firma». */
@@ -4959,7 +5019,7 @@ function iniciarCalendario() {
 
 // --- Entregas -----------------------------------------------------------------
 
-const entEstado = { abierta: null, solapa: "expedientes", editando: null, abiertos: new Set(), verAnuladas: false, vista: null, buscar: "" };
+const entEstado = { abierta: null, solapa: "expedientes", editando: null, abiertos: new Set(), ifAbiertos: new Set(), verAnuladas: false, vista: null, buscar: "" };
 
 function hoyIso() {
   const d = new Date();
@@ -5095,7 +5155,7 @@ const NOMBRES_IF = { factura: "factura", sii: "carga en SII", remitos: "remitos"
 async function abrirEntrega(id) {
   const contenedor = document.getElementById("entregas-contenido");
   const detalle = document.getElementById("entrega-detalle");
-  if (entEstado.abierta !== id) Object.assign(entEstado, { editando: null, abiertos: new Set() });
+  if (entEstado.abierta !== id) Object.assign(entEstado, { editando: null, abiertos: new Set(), ifAbiertos: new Set() });
   entEstado.abierta = id;
   notarLugar();
   modoFicha("pantalla-entregas", true);
@@ -5120,7 +5180,10 @@ async function abrirEntrega(id) {
         entrega.expedientes.length ? el("a", { clase: "boton", href: "/api/exportes/entrega.xlsx?id=" + entrega.id, download: "",
           texto: "Descargar Excel (IF y datos para SAP)" }) : null,
         abierta && !entrega.expedientes.length ? el("button", { type: "button", clase: "secundario boton-peligro", texto: "Anular entrega",
-          onclick: () => anularEntrega(entrega) }) : null),
+          onclick: () => anularEntrega(entrega) }) : null,
+        puedeDeshacerEnvio(entrega)
+          ? el("button", { type: "button", clase: "boton-sutil boton-sutil-peligro", texto: "Deshacer envío…",
+            onclick: () => abrirDialogoDeshacerEnvio(entrega) }) : null),
       entrega.expedientes.length ? botonesExporte("entrega", { id: entrega.id }, "de la entrega " + entrega.efector + " " + entrega.numero) : null),
   ];
   if (abierta && candidatos.length) partes.push(formularioAgregar(entrega, candidatos));
@@ -5136,8 +5199,12 @@ async function abrirEntrega(id) {
     partes.push(el("p", { clase: "texto-suave", texto: "La entrega no tiene expedientes." }));
   }
   if (abierta && entrega.expedientes.length) {
+    const sinIf = entrega.expedientes.filter((x) => (x.faltan_if || []).length).map((x) => x.id);
     partes.push(el("form", { clase: "panel formulario filtros", novalidate: true, onsubmit: (e) => { e.preventDefault(); enviarEntrega(entrega); } },
       el("h3", { clase: "titulo-chico", texto: "Enviar la entrega" }),
+      el("p", { clase: "texto-suave", texto: "Al enviarla, los expedientes sin pase quedan con el pase dado en la fecha de envío." }),
+      sinIf.length ? avisoFalta("Antes de enviarla faltan N° GDE en " + (sinIf.length === 1 ? "el expediente " : "los expedientes ")
+        + sinIf.join(", ") + ".") : null,
       campoFormulario("entrega-fecha", "Fecha de envío", entrada(hoyIso(), { type: "date" })),
       el("div", { clase: "acciones" }, el("button", { type: "submit", texto: "Marcar como enviada" }))));
   }
@@ -5178,7 +5245,7 @@ function celdaPase(fila) {
   const faltan = (fila.faltan_if || []).map((c) => NOMBRES_IF[c] || c);
   const firmado = ["FIRMADO", "COMPLETO"].includes(fila.estado);
   const control = el("input", { type: "checkbox", id: "pase-" + fila.id, checked: dado,
-    disabled: !dado && (faltan.length > 0 || !firmado) });
+    disabled: fila.estado === "ENVIADO" || (!dado && (faltan.length > 0 || !firmado)) });
   control.addEventListener("click", (e) => e.stopPropagation());
   control.addEventListener("change", () => (control.checked
     ? tramitarDesdeEntrega(fila, "pase", { gde: fila.gde.contabilizacion }, "Pase a Contable dado: expediente " + fila.id + " completo.")
@@ -5190,40 +5257,67 @@ function celdaPase(fila) {
     dado ? el("span", { clase: "texto-suave", texto: fechaCorta(fila.tramite.pase) }) : null);
 }
 
+/** IF de la entrega en acordeón: la fila resume el expediente y, al abrirla, se ven todos sus N° GDE en orden. */
 function tablaIfEntrega(entrega, abierta) {
-  const columnas = ["N°", "Proveedor y factura", "EX", ...COLUMNAS_IF.map(([, t]) => t), "Estado", "Pase", ""];
+  const columnas = ["", "N°", "Proveedor", "Factura", "Importe $", "EX", "Estado", "Pase"];
   const cuerpo = el("tbody", {});
   for (const x of entrega.expedientes) {
-    const gde = x.gde || {};
-    const rm = rmDeRemitos(gde, x.remitos);
-    const remitosCompletos = x.remitos.every((n) => (gde.remitos || {})[n]);
     const editando = entEstado.editando === x.id;
-    cuerpo.append(el("tr", { clase: editando ? "fila-editando" : null },
-      el("td", { clase: "numero" }, el("button", { type: "button", clase: "boton-celda", texto: String(x.id),
-        "aria-label": "Abrir el expediente " + x.id, onclick: () => abrirExpedienteDesdeOC(x.id, null) })),
-      el("td", { clase: "izq" }, x.razon_social || "", el("br"), el("span", { clase: "mono texto-suave", texto: "FC " + (x.factura || "—") })),
-      el("td", {}, ifCorto(gde.expediente)),
-      ...COLUMNAS_IF.map(([clave]) => el("td", {}, clave === "remitos"
-        ? (rm && !remitosCompletos ? el("span", { clase: "texto-suave", title: "Hay remitos nuevos sin el RM: volvé a guardarlo.",
-          texto: "falta en algún remito" }) : ifCorto(rm))
-        : clave === "aclaraciones"
-          ? el("span", { clase: (gde.aclaraciones || []).length ? "numero" : "texto-suave", title: (gde.aclaraciones || []).join("\n"),
-            texto: (gde.aclaraciones || []).length ? String(gde.aclaraciones.length) : "—" })
-          : clave === "cv" ? celdaFirma(gde.cv, (x.tramite || {}).cv_en_firma)
-            : clave === "autorizacion" ? celdaFirma(gde.autorizacion, x.estado === "EN_FIRMA")
-              : clave === "oc_pdf" ? ifCorto(x.if_oc)
-                : ifCorto(gde[clave]))),
+    const desplegada = editando || entEstado.ifAbiertos.has(x.id);
+    const alternar = () => {
+      if (desplegada) { entEstado.ifAbiertos.delete(x.id); if (editando) entEstado.editando = null; } else entEstado.ifAbiertos.add(x.id);
+      abrirEntrega(entEstado.abierta);
+    };
+    cuerpo.append(el("tr", { clase: "fila-acordeon" + (desplegada ? " desplegada" : ""), onclick: alternar },
+      el("td", { clase: "celda-flecha" }, el("button", { type: "button", clase: "boton-flecha", texto: desplegada ? "⌄" : "›",
+        "aria-expanded": desplegada ? "true" : "false", "aria-label": (desplegada ? "Ocultar" : "Ver") + " los N° GDE del expediente " + x.id,
+        onclick: (e) => { e.stopPropagation(); alternar(); } })),
+      el("td", { clase: "numero" }, el("b", { texto: String(x.id) })),
+      el("td", { clase: "izq" }, x.razon_social || "", el("span", { clase: "sub-celda", texto: "SAP " + (x.sap || "—") })),
+      el("td", { clase: "mono", texto: x.factura || "—" }),
+      el("td", { clase: "numero", texto: x.importe_centavos == null ? "—" : formatoPesos(x.importe_centavos) }),
+      el("td", {}, ifCorto((x.gde || {}).expediente)),
       el("td", {}, el("span", { clase: "pastilla pastilla-" + (TONO_ESTADO[x.estado] || "neutra"), texto: ESTADOS_TEXTO[x.estado] || x.estado })),
-      el("td", {}, celdaPase(x)),
-      el("td", {}, botonLapiz("Cargar los IF del expediente " + x.id, () => { entEstado.editando = editando ? null : x.id; abrirEntrega(entEstado.abierta); }),
-        abierta ? el("button", { type: "button", clase: "secundario boton-quitar-fila", texto: "Quitar",
-          "aria-label": "Quitar el expediente " + x.id + " de la entrega",
-          onclick: () => cambiarEntrega(entrega, "/quitar", [x.id], "Expediente quitado.") }) : null)));
-    if (editando) cuerpo.append(el("tr", { clase: "fila-edicion" }, el("td", { colspan: String(columnas.length) }, editorIf(x))));
+      el("td", {}, celdaPase(x))));
+    if (desplegada) {
+      cuerpo.append(el("tr", { clase: "fila-desplegada" }, el("td", { colspan: String(columnas.length) },
+        editando ? editorIf(x) : detalleIf(x, entrega, abierta))));
+    }
   }
-  return el("div", { clase: "tabla-desplazable" }, el("table", { clase: "tabla-tramitacion" },
-    el("thead", {}, el("tr", {}, ...columnas.map((t) => el("th", { scope: "col", clase: t.startsWith("Proveedor") ? "izq" : null, texto: t })))),
+  return el("div", { clase: "tabla-desplazable" }, el("table", { clase: "tabla-tramitacion tabla-acordeon" },
+    el("thead", {}, el("tr", {}, ...columnas.map((t) => el("th", { scope: "col", clase: t === "Proveedor" ? "izq" : null, texto: t })))),
     cuerpo));
+}
+
+/** Los N° GDE del expediente en orden (tarjetas en dos renglones) y, abajo a la derecha, las acciones. */
+function detalleIf(x, entrega, abierta) {
+  const gde = x.gde || {};
+  const rm = rmDeRemitos(gde, x.remitos);
+  const remitosCompletos = x.remitos.every((n) => (gde.remitos || {})[n]);
+  const tramite = x.tramite || {};
+  const tarjeta = (titulo, contenido, falta) => el("div", { clase: "tarjeta-if" + (falta ? " falta" : "") },
+    el("span", { clase: "tarjeta-if-titulo", texto: titulo }), contenido);
+  const tarjetas = [
+    tarjeta("IF OC", ifCorto(x.if_oc)),
+    tarjeta("IF factura", ifCorto(gde.factura), !gde.factura),
+    tarjeta("IF SII", ifCorto(gde.sii), !gde.sii),
+    tarjeta("RM remitos", rm && !remitosCompletos ? el("span", { clase: "texto-suave", texto: "Falta en algún remito" }) : ifCorto(rm),
+      !rm || !remitosCompletos),
+    x.remito_equipo ? tarjeta("Remito del equipo", ifCorto(gde.remito_equipo), !gde.remito_equipo) : null,
+    tarjeta("IF CV", celdaFirma(gde.cv, tramite.cv_en_firma), !gde.cv),
+    tarjeta("IF vale / hoja", ifCorto(gde.vale_hoja), !gde.vale_hoja),
+    tarjeta("IF autoriz.", celdaFirma(gde.autorizacion, x.estado === "EN_FIRMA"), !gde.autorizacion),
+    tarjeta("IF contab.", ifCorto(gde.contabilizacion), !gde.contabilizacion),
+    ...(gde.aclaraciones || []).map((n, i) => tarjeta("Aclaración " + (i + 1), ifCorto(n))),
+  ];
+  return el("div", { clase: "detalle-if" },
+    el("div", { clase: "grilla-tarjetas-if" }, ...tarjetas),
+    el("div", { clase: "acciones-sutiles" },
+      abierta ? el("button", { type: "button", clase: "boton-sutil boton-sutil-peligro", texto: "Quitar de la entrega",
+        onclick: () => cambiarEntrega(entrega, "/quitar", [x.id], "Expediente quitado.") }) : null,
+      el("button", { type: "button", clase: "boton-sutil", texto: "Abrir el expediente", onclick: () => abrirExpedienteDesdeOC(x.id, null) }),
+      el("button", { type: "button", clase: "boton-sutil", texto: "✎ Editar N° GDE",
+        onclick: () => { entEstado.editando = x.id; abrirEntrega(entEstado.abierta); } })));
 }
 
 /** Los IF de un expediente (solo ese): se guardan juntos; con la autorización queda «Firmado». */
@@ -5353,6 +5447,55 @@ function tablaFacturaSap(entrega) {
   return el("div", {}, el("div", { clase: "tabla-desplazable" }, el("table", { clase: "tabla-tramitacion" },
     el("thead", {}, el("tr", {}, ...columnas.map((t) => el("th", { scope: "col", clase: t === "Proveedor" ? "izq" : null, texto: t })))),
     cuerpo)));
+}
+
+/** En el servidor, deshacer un envío es solo de administradoras; en el modo local lo frena la contraseña especial. */
+function puedeDeshacerEnvio(entrega) {
+  if (entrega.estado !== "ENVIADA" || entrega.anulada) return false;
+  return sesionEstado.modo !== "servidor" || (sesionEstado.usuario || {}).rol === "ADMIN";
+}
+
+/** Deshacer el envío de una entrega: con motivo y la contraseña (la especial en local; la propia en el servidor). */
+function abrirDialogoDeshacerEnvio(entrega) {
+  const anterior = document.getElementById("dialogo-deshacer-envio");
+  if (anterior) anterior.remove();
+  const enServidor = sesionEstado.modo === "servidor";
+  const motivo = el("textarea", { id: "deshacer-motivo", rows: "3" });
+  const clave = el("input", { type: "password", id: "deshacer-clave", autocomplete: enServidor ? "current-password" : "off" });
+  const confirmar = el("button", { type: "button", clase: "boton-peligro-lleno", texto: "Deshacer el envío" });
+  const nombre = entrega.efector + " " + entrega.numero;
+  const dialogo = el("dialog", { id: "dialogo-deshacer-envio", clase: "dialogo dialogo-mediano", "aria-labelledby": "deshacer-titulo" },
+    el("div", { clase: "dialogo-encabezado" },
+      el("h2", { id: "deshacer-titulo", texto: "Deshacer el envío de la entrega " + nombre }),
+      el("p", { clase: "texto-suave", texto: "La entrega vuelve a «Abierta» sin fecha de envío y cada expediente vuelve al estado que "
+        + "tenía antes (los pases que dio el envío se quitan). Queda registrado con el motivo." })),
+    el("div", { clase: "campo campo-ancho" },
+      el("label", { for: "deshacer-motivo", texto: "Motivo (obligatorio)" }), motivo),
+    el("div", { clase: "campo" },
+      el("label", { for: "deshacer-clave", texto: enServidor ? "Tu contraseña" : "Contraseña especial" }), clave,
+      el("p", { clase: "texto-suave", texto: enServidor ? "Solo una administradora puede deshacer un envío."
+        : "La que se definió en Configuración → «Contraseña especial»." })),
+    el("div", { clase: "acciones dialogo-acciones" }, confirmar,
+      el("button", { type: "button", clase: "secundario", texto: "Cancelar", onclick: () => dialogo.close() })));
+  confirmar.addEventListener("click", async () => {
+    const texto = motivo.value.trim();
+    if (!texto) { avisoEnDialogo(dialogo, "Escribí el motivo."); motivo.focus(); return; }
+    if (!clave.value) { avisoEnDialogo(dialogo, "Escribí la contraseña."); clave.focus(); return; }
+    confirmar.disabled = true;
+    estado.recargar = () => { dialogo.close(); abrirEntrega(entrega.id); };
+    const hecha = await api("POST", "/api/entregas/" + entrega.id + "/deshacer-envio",
+      { version: entrega.version, motivo: texto, clave: clave.value });
+    clave.value = "";
+    confirmar.disabled = false;
+    if (!hecha) { avisoEnDialogo(dialogo, ultimoError()); return; }
+    dialogo.close();
+    await abrirEntrega(entrega.id);
+    mostrarAviso("Envío de la entrega " + nombre + " deshecho: vuelve a estar abierta.", "exito");
+  });
+  dialogo.addEventListener("close", () => dialogo.remove());
+  document.body.append(dialogo);
+  dialogo.showModal();
+  motivo.focus();
 }
 
 async function anularEntrega(entrega) {
@@ -5511,8 +5654,39 @@ async function cargarConfiguracion() {
         Object.assign({ autocomplete: "off" }, campo.tipo === "entero" ? { inputmode: "numeric", clase: "entrada-corta" } : {})),
       campo.ayuda)),
     el("div", { clase: "acciones" }, el("button", { type: "submit", texto: "Guardar parámetros" })));
-  vaciar(contenedor, pc, copia, panelCorreo(), panelAreas(datos.parametros, datos.versiones), parametros);
+  const especial = await api("GET", "/api/clave-especial");
+  vaciar(contenedor, pc, copia, panelCorreo(), panelAreas(datos.parametros, datos.versiones), parametros,
+    especial ? panelClaveEspecial(especial.configurada) : null);
   pintarEstadoCorreo();
+}
+
+// --- Configuración: contraseña especial (modo local) ---------------------------------------------------------------
+
+/** Contraseña para deshacer el envío de una entrega. Se guarda solo su resumen; para cambiarla hace falta la actual. */
+function panelClaveEspecial(configurada) {
+  const actual = entrada("", { id: "conf-especial-actual", type: "password", autocomplete: "off" });
+  const nueva = entrada("", { id: "conf-especial-nueva", type: "password", autocomplete: "new-password" });
+  const repetida = entrada("", { id: "conf-especial-repetida", type: "password", autocomplete: "new-password" });
+  return el("form", { clase: "panel formulario", id: "conf-especial", novalidate: true, onsubmit: async (e) => {
+    e.preventDefault();
+    limpiarAvisos();
+    if (nueva.value !== repetida.value) { mostrarAviso("Las contraseñas nuevas no coinciden.", "error"); return; }
+    const hecho = await api("PUT", "/api/clave-especial", { actual: actual.value, nueva: nueva.value });
+    actual.value = nueva.value = repetida.value = "";
+    if (!hecho) return;
+    await cargarConfiguracion();
+    mostrarAviso("Contraseña especial guardada.", "exito");
+  } },
+  el("h2", { clase: "titulo-chico", texto: "Contraseña especial (deshacer el envío de una entrega)" }),
+  el("p", { clase: "texto-suave", texto: configurada
+    ? "Ya está definida. Para cambiarla hace falta la actual; si se olvidó, se reemplaza desde la consola de una PC con "
+      + "«python app.py --clave-especial»."
+    : "Todavía no está definida: hasta que la definas, nadie puede deshacer un envío. Elegí una que solo sepas vos." }),
+  el("div", { clase: "grilla-dialogo" },
+    configurada ? campoFormulario("conf-especial-actual", "Contraseña actual", actual) : null,
+    campoFormulario("conf-especial-nueva", "Contraseña nueva", nueva, "Al menos 12 caracteres."),
+    campoFormulario("conf-especial-repetida", "Repetila", repetida)),
+  el("div", { clase: "acciones" }, el("button", { type: "submit", texto: configurada ? "Cambiar contraseña" : "Definir contraseña" })));
 }
 
 // --- Configuración: correo (Gmail) de esta PC ----------------------------------------------------------------

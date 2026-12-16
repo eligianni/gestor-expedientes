@@ -983,3 +983,43 @@ body.rol-consulta .menu button[data-pantalla="pantalla-importar"] { display: non
   font-weight: 500; white-space: nowrap; pointer-events: none; visibility: hidden; }
 .con-globo:hover::after, .con-globo:focus-visible::after { visibility: visible; }
 .detalle-renglon { display: block; margin-top: 2px; font-size: 12px; color: var(--texto-suave); }
+
+/* Factura en SAP (paso del trámite): solapas en el orden de la transacción, filas compactas para copiar. */
+.solapas-sap { margin-top: 12px; }
+.panel-sap { padding: 16px 20px; }
+.panel-sap .mensaje { margin: 0 0 12px; }
+.resumen-sap { margin: 0 0 12px; font-size: 13px; color: var(--texto-suave); }
+.resumen-sap b { color: var(--texto); font-weight: 600; }
+.tabla-sap { width: 100%; border-collapse: collapse; }
+.tabla-sap th { width: 190px; padding: 4px 12px 4px 0; text-align: left; font-size: 13px; font-weight: 600;
+  color: var(--texto-suave); background: none; border-bottom: 1px solid var(--borde); }
+.tabla-sap td { padding: 4px 0; text-align: left; border-bottom: 1px solid var(--borde); }
+.tabla-sap td:last-child { width: 1%; text-align: right; }
+.tabla-sap tr:last-child th, .tabla-sap tr:last-child td { border-bottom: 0; }
+.tabla-sap td.subtitulo-sap { padding: 12px 0 4px; font-size: 12px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: 0.04em; color: var(--texto-tenue); border-bottom: 0; text-align: left; }
+.boton-copiar-sap { padding: 4px 14px; font-size: 13px; }
+.campos-sap { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.panel-sap .acciones { margin-top: 12px; }
+
+/* Entrega: tabla de IF en acordeón (la fila resume; al abrirla, los N° GDE en tarjetas y acciones sutiles). */
+.tabla-acordeon .fila-acordeon { cursor: pointer; }
+.tabla-acordeon .fila-acordeon:hover td { background: var(--neutro-fondo); }
+.tabla-acordeon .fila-acordeon.desplegada td { background: var(--primario-suave); }
+.tabla-acordeon .celda-flecha { width: 1%; padding-right: 0; }
+.boton-flecha { min-width: 36px; min-height: 36px; padding: 0; border: 0; background: transparent; box-shadow: none;
+  color: var(--texto-tenue); font-size: 16px; }
+.boton-flecha:hover { background: transparent; color: var(--primario); }
+.sub-celda { display: block; font-size: 12.5px; color: var(--texto-suave); }
+.tabla-acordeon .fila-desplegada > td { padding: 12px 16px; background: var(--primario-suave); white-space: normal; }
+.grilla-tarjetas-if { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
+.tarjeta-if { display: flex; flex-direction: column; gap: 2px; padding: 6px 10px; text-align: left;
+  background: var(--superficie); border: 1px solid var(--borde); border-radius: var(--radio); }
+.tarjeta-if.falta { background: var(--aviso-fondo); border-color: var(--aviso-fondo); }
+.tarjeta-if-titulo { font-size: 11.5px; font-weight: 600; color: var(--texto-suave); }
+.tarjeta-if .numero-gde { align-items: flex-start; }
+.acciones-sutiles { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.boton-sutil { min-height: 32px; padding: 2px 10px; border: 0; background: transparent; box-shadow: none;
+  font-size: 12.5px; font-weight: 500; color: var(--primario); }
+.boton-sutil:hover { background: var(--superficie); text-decoration: underline; }
+.boton-sutil-peligro { color: var(--error); margin-right: auto; }

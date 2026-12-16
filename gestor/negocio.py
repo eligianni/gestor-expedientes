@@ -3324,6 +3324,9 @@ def tramitacion_entrega(con, entrega_id):
                     remito_equipo=next((r["numero"] for r in datos.get("remitos") or [] if r.get("es_equipo_comodato")), None),
                     faltan_if=faltan_if(datos), version=exp["version"],
                     if_oc=(datos.get("gde") or {}).get("oc_pdf") or _gde_pdf_de_oc(con, exp.get("oc")))
+        if exp["estado"] == "ENVIADO" and not fila["tramite"].get("pase") and entrega.get("fecha_envio"):
+            # Entregas enviadas antes de que el envío diera el pase: el pase es la fecha de envío.
+            fila["tramite"] = dict(fila["tramite"], pase=entrega["fecha_envio"])
         try:
             fila["factura_sap"] = textos.factura_sap(contexto_textos(con, exp["id"]), limite)
         except textos.TextoIncompleto as error:
@@ -3451,6 +3454,8 @@ def enviar_entrega(con, entrega_id, version, fecha):
     fecha = _fecha(fecha, "de envío", permitir_vacio=False)
     with db.transaccion(con):
         entrega = _leer_entrega(con, entrega_id)
+        if entrega["version"] != version:
+            raise db.ConflictoVersion()
         if entrega["estado"] != "ABIERTA":
             raise ErrorNegocio("La entrega %d ya se envió." % entrega["numero"])
         expedientes = _expedientes_de_entrega(con, entrega["id"])
@@ -3460,16 +3465,63 @@ def enviar_entrega(con, entrega_id, version, fecha):
         if no_firmados:
             raise ErrorNegocio("Para enviar la entrega, todos sus expedientes tienen que estar FIRMADO (revisá: %s)."
                                % ", ".join(no_firmados))
+        leidos = [_leer_expediente(con, e["id"]) for e in expedientes]
+        # Enviar la entrega es dar el pase: cada expediente necesita todos sus IF (también la constancia).
+        sin_pase = []
+        for actual in leidos:
+            faltan = faltan_if(_datos_de(actual))
+            if faltan:
+                sin_pase.append("%d (%s)" % (actual["id"], ", ".join(dict(IF_DEL_PASE)[c] for c in faltan)))
+        if sin_pase:
+            raise ErrorNegocio("Para enviar la entrega, todos sus expedientes tienen que poder tener el pase. Faltan N° GDE en: %s."
+                               % "; ".join(sin_pase))
         db.actualizar_con_version(con, "entrega", {"id": entrega["id"]}, version,
                                   {"estado": "ENVIADA", "fecha_envio": fecha})
-        for resumen in expedientes:
-            actual = _leer_expediente(con, resumen["id"])
+        for actual in leidos:
             contenido = _datos_de(actual)
+            tramite = contenido.setdefault("tramite", {})
             entrada = _entrada_historial("ESTADO", "ENVIADO")
             entrada.update(desde=actual["estado"], entrega=_nombre_entrega(entrega), fecha_envio=fecha)
+            if not tramite.get("pase"):
+                tramite["pase"] = fecha  # sin pase dado: el de la fecha de envío (al deshacer el envío se quita)
+                entrada["pase_por_envio"] = True
             contenido["historial"].append(entrada)
             db.actualizar_con_version(con, "expediente", {"id": actual["id"]}, actual["version"], {
                 "estado": "ENVIADO", "datos": contenido, "actualizado": db.ahora_utc(),
+            })
+    return obtener_entrega(con, entrega_id)
+
+
+def deshacer_envio(con, entrega_id, version, motivo):
+    """Vuelve una entrega ENVIADA a ABIERTA (sin fecha de envío) y cada expediente al estado que tenía antes del envío;
+    el pase que dio el envío se quita. Lo controla el servidor con un permiso especial; acá solo las reglas."""
+    version = _version(version)
+    motivo = _texto(motivo or "", "motivo").strip()
+    if not motivo:
+        raise ErrorValidacion("Escribí el motivo para deshacer el envío.")
+    with db.transaccion(con):
+        entrega = _leer_entrega(con, entrega_id)
+        if entrega["estado"] != "ENVIADA":
+            raise ErrorNegocio("La entrega %d no está enviada." % entrega["numero"])
+        expedientes = [_leer_expediente(con, e["id"]) for e in _expedientes_de_entrega(con, entrega["id"])]
+        db.actualizar_con_version(con, "entrega", {"id": entrega["id"]}, version, {"estado": "ABIERTA", "fecha_envio": None})
+        for actual in expedientes:
+            if actual["estado"] != "ENVIADO":
+                continue
+            contenido = _datos_de(actual)
+            envio = next((h for h in reversed(contenido["historial"])
+                          if h.get("estado") == "ENVIADO" and h.get("desde")), {})
+            previo = envio.get("desde") if envio.get("desde") in ESTADOS_PARA_ENTREGA else "FIRMADO"
+            tramite = contenido.setdefault("tramite", {})
+            if envio.get("pase_por_envio"):
+                tramite["pase"] = None
+            if previo == "COMPLETO" and not tramite.get("pase"):
+                previo = "FIRMADO"
+            entrada = _entrada_historial("DESHACER_ENVIO", previo)
+            entrada.update(desde="ENVIADO", entrega=_nombre_entrega(entrega), motivo=motivo)
+            contenido["historial"].append(entrada)
+            db.actualizar_con_version(con, "expediente", {"id": actual["id"]}, actual["version"], {
+                "estado": previo, "datos": contenido, "actualizado": db.ahora_utc(),
             })
     return obtener_entrega(con, entrega_id)
 

@@ -83,3 +83,5 @@ En el servidor: `git pull` y reiniciar la tarea (o la PC). Las sesiones se cierr
 - No abre desde otra PC: revisar el firewall, `redes_permitidas` y que la dirección empiece con `https://`.
 - Quedó bloqueada la única administradora: esperar 15 minutos, o en el servidor `python app.py --crear-usuario` para
   crear otra.
+- Deshacer el envío de una entrega: solo una administradora, con su propia contraseña (la «contraseña especial» de
+  Configuración es solo del programa en modo local). Cinco intentos fallidos la bloquean 15 minutos, igual que al ingresar.
