@@ -419,7 +419,7 @@ def exporte_expedientes(con, parametros):
         valores.append(util.sap_sin_ceros(str(parametros["sap"])))
     sql += " ORDER BY e.periodo DESC, e.id DESC"
     etiquetas = _etiquetas_entrega(con)
-    encabezados = ["N°", "Efector", "Proveedor", "OC", "Período", "Factura", "Importe", "Carga en SII",
+    encabezados = ["N°", "Efector", "Proveedor", "OC", "Período", "Remito", "Factura", "Importe", "Carga en SII",
                    "Instancia", "Avance", "EX (GDE)", "Entrega"]
     filas = []
     for fila in con.execute(sql, valores).fetchall():
@@ -428,11 +428,12 @@ def exporte_expedientes(con, parametros):
         sii = exp["datos"].get("sii") or {}
         gde = exp["datos"].get("gde") or {}
         centavos = (exp["datos"].get("factura") or {}).get("centavos")
+        remitos = [r["numero"] for r in exp["datos"].get("remitos") or [] if isinstance(r, dict) and r.get("numero")]
         instancia = negocio.instancia_del_expediente(exp)
         instancia_texto = instancia["texto"] + (" · " + instancia["detalle"] if instancia.get("detalle") else "")
         filas.append([
             exp["id"], exp.get("efector") or "", exp.get("razon_social") or "", exp.get("oc") or "",
-            exp.get("periodo") or "", negocio.numero_factura_de(exp),
+            exp.get("periodo") or "", SEPARADOR_LISTA.join(remitos), negocio.numero_factura_de(exp),
             centavos if isinstance(centavos, int) and not isinstance(centavos, bool) else "",
             _carga_sii(sii), instancia_texto, _avance_en_palabras(negocio.etapas_del_expediente(exp)),
             gde.get("expediente") or "", etiquetas.get(exp.get("entrega_id"), ""),
