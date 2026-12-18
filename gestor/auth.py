@@ -437,11 +437,6 @@ _SOLO_ADMIN = [
     ("GET", re.compile(r"/api/accesos")),
 ]
 
-# Lo único que puede hacer «Solo consulta» además de leer (GET): exportar la tabla que está viendo.
-_CONSULTA_ESCRIBE = [
-    ("POST", re.compile(r"/api/tablas/exportar\.xlsx")),
-]
-
 # Lo que «Solo consulta» no lee aunque sea GET: buscar y leer los mails de la cuenta de Gmail conectada (no son datos
 # del programa; se vinculan desde un usuario contable).
 _CONSULTA_NO_LEE = [
@@ -466,5 +461,5 @@ def puede(rol, metodo, ruta):
     if rol == "CONSULTA":
         if _coincide(_CONSULTA_NO_LEE, metodo, ruta):
             return False
-        return metodo == "GET" or _coincide(_CONSULTA_ESCRIBE, metodo, ruta)
+        return metodo == "GET"
     return False

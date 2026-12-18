@@ -482,12 +482,6 @@ button.enlace:hover { background: transparent; color: var(--primario-hover); bor
 /* Listas con muchas columnas: el proveedor y el objeto se cortan en dos renglones, no los datos cortos */
 .tabla-lista td.izq, .tabla-datos td.izq { min-width: 180px; }
 
-/* Vista amplia de Tablas: sin menú ni encabezado, la tabla usa toda la pantalla (Esc o el botón vuelven) */
-body.vista-amplia .encabezado, body.vista-amplia .menu, body.vista-amplia #pantalla-tablas > h1,
-body.vista-amplia #pantalla-tablas > p { display: none; }
-body.vista-amplia main { padding: 12px 16px 24px; }
-body.vista-amplia .tabla-datos { font-size: 13px; }
-body.vista-amplia .fila-filtros input, body.vista-amplia .fila-filtros select { min-width: 72px; }
 th.izq .orden-columna { justify-content: flex-start; text-align: left; }
 
 /* Lápiz para editar la OC (chiquito, pero con 44 px de alto para tocarlo bien) */
