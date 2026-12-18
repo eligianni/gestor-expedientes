@@ -132,11 +132,12 @@ class PruebaExportes(ayudas.CasoConServidor):
         finally:
             con.close()
         self.assertIn("Expedientes", titulo)
-        for columna in ("N°", "Proveedor", "OC", "Período", "Factura", "Importe", "Carga en SII", "Instancia", "Avance",
-                        "EX (GDE)", "Entrega"):
+        for columna in ("N°", "Proveedor", "OC", "Período", "Remito", "Factura", "Importe", "Carga en SII", "Instancia",
+                        "Avance", "EX (GDE)", "Entrega"):
             self.assertIn(columna, encabezados)
         self.assertEqual(moneda, ("Importe",))
         fila = next(f for f in filas if f[encabezados.index("N°")] == self.exp["id"])
+        self.assertEqual(fila[encabezados.index("Remito")], "00001-00029461")
         self.assertEqual(fila[encabezados.index("Instancia")].split(" · ")[0], "Firmado")
         self.assertTrue(fila[encabezados.index("Avance")].startswith("Factura y SII"))
         self.assertNotEqual(fila[encabezados.index("Carga en SII")], "")
