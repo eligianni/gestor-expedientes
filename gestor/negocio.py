@@ -788,6 +788,76 @@ def _procesar_adjunto(con, id_adjunto, numero):
     db.actualizar_con_version(con, "correo_adjunto", {"id": fila["id"]}, fila["version"], {"estado": "PROCESADO"})
 
 
+# --- Facturas del SII -------------------------------------------------------
+# Espejo de lo que el portal del SII tiene cargado (lo llena la lectura del portal, solo lectura del lado del SII).
+# Se vincula con el expediente por CUIT + número de factura; nunca da de baja ni cambia nada en el portal.
+
+_COLUMNAS_TEXTO_SII = ("cuit", "sap", "razon_social", "periodo", "punto_venta", "nro_comprobante", "ugl",
+                       "fecha_emision", "tipo_servicio", "estado", "orden_compra", "area_receptora", "cae",
+                       "fecha_ingreso_sii", "factura_pdf_url")
+
+
+def _columnas_sii(factura):
+    """Toma de una factura leída del SII solo las columnas presentes (así el detalle enriquece sin pisar con vacíos)."""
+    fila = {}
+    if "id_tramite" in factura:
+        fila["id_tramite"] = factura["id_tramite"]
+    if "monto_centavos" in factura:
+        fila["monto_centavos"] = factura["monto_centavos"]
+    if "contabilizada" in factura:
+        fila["contabilizada"] = 1 if factura["contabilizada"] else 0
+    for columna in _COLUMNAS_TEXTO_SII:
+        if columna in factura:
+            fila[columna] = factura[columna] or ""
+    return fila
+
+
+def registrar_facturas_sii(con, facturas):
+    """Guarda/actualiza en `sii_factura` lo leído del SII, por `cod_tramite`. Idempotente: vuelve a leer y solo
+    cambia lo que cambió. Devuelve {"nuevas", "actualizadas"}."""
+    nuevas = actualizadas = 0
+    with db.transaccion(con):
+        for factura in facturas:
+            cod = str(factura.get("cod_tramite") or "").strip()
+            if not cod:
+                continue
+            datos = _columnas_sii(factura)
+            existe = con.execute("SELECT * FROM sii_factura WHERE cod_tramite = ?", (cod,)).fetchone()
+            if existe is None:
+                db.insertar(con, "sii_factura",
+                            dict(datos, cod_tramite=cod, consultado=db.ahora_utc(), usuario=db.usuario_actual()))
+                nuevas += 1
+            else:
+                cambios = {k: v for k, v in datos.items() if existe[k] != v}
+                cambios["consultado"] = db.ahora_utc()
+                db.actualizar_con_version(con, "sii_factura", {"id": existe["id"]}, existe["version"],
+                                          cambios, accion="IMPORTACION")
+                actualizadas += 1
+    return {"nuevas": nuevas, "actualizadas": actualizadas}
+
+
+def listar_sii_facturas(con, estado=None):
+    """Facturas del SII guardadas, la última por período primero. `estado` filtra por la clave normalizada."""
+    if estado:
+        filas = con.execute("SELECT * FROM sii_factura WHERE estado = ? ORDER BY periodo DESC, id DESC", (estado,))
+    else:
+        filas = con.execute("SELECT * FROM sii_factura ORDER BY periodo DESC, id DESC")
+    return [dict(fila) for fila in filas]
+
+
+def buscar_sii_factura(con, cuit, numero_factura):
+    """La factura del SII que coincide con ese CUIT y número (punto de venta + número, `util.misma_factura`), o None."""
+    digitos = re.sub(r"\D", "", str(cuit or ""))
+    if not digitos or not numero_factura:
+        return None
+    filas = con.execute("SELECT * FROM sii_factura WHERE cuit = ? ORDER BY id DESC", (digitos,)).fetchall()
+    for fila in filas:
+        combinado = "%s-%s" % (fila["punto_venta"], fila["nro_comprobante"])
+        if util.misma_factura(combinado, numero_factura):
+            return dict(fila)
+    return None
+
+
 # Subrenglones (los del PDF de la OC: 1-10, 1-20…). No tienen columna propia: van en `renglon.crudo["_subrenglones"]`
 # y la importación del z_compras2 los conserva. Su cantidad es la que va en el certificado de validación.
 CLAVE_SUBRENGLONES = "_subrenglones"

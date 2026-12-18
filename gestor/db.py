@@ -304,11 +304,40 @@ CREATE TABLE IF NOT EXISTS clave_especial (
   version INTEGER NOT NULL DEFAULT 1
 );
 
+CREATE TABLE IF NOT EXISTS sii_factura (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  cod_tramite TEXT NOT NULL,
+  id_tramite INTEGER,
+  cuit TEXT NOT NULL DEFAULT '',
+  sap TEXT NOT NULL DEFAULT '',
+  razon_social TEXT NOT NULL DEFAULT '',
+  periodo TEXT NOT NULL DEFAULT '',
+  punto_venta TEXT NOT NULL DEFAULT '',
+  nro_comprobante TEXT NOT NULL DEFAULT '',
+  ugl TEXT NOT NULL DEFAULT '',
+  fecha_emision TEXT NOT NULL DEFAULT '',
+  monto_centavos INTEGER,
+  tipo_servicio TEXT NOT NULL DEFAULT '',
+  estado TEXT NOT NULL DEFAULT '',
+  contabilizada INTEGER NOT NULL DEFAULT 0 CHECK (contabilizada IN (0, 1)),
+  orden_compra TEXT NOT NULL DEFAULT '',
+  area_receptora TEXT NOT NULL DEFAULT '',
+  cae TEXT NOT NULL DEFAULT '',
+  fecha_ingreso_sii TEXT NOT NULL DEFAULT '',
+  factura_pdf_url TEXT NOT NULL DEFAULT '',
+  consultado TEXT NOT NULL,
+  usuario TEXT NOT NULL DEFAULT '',
+  version INTEGER NOT NULL DEFAULT 1
+);
+
 CREATE INDEX IF NOT EXISTS ix_acceso_usuario ON acceso (nombre_usuario, resultado, fecha);
 CREATE INDEX IF NOT EXISTS ix_acceso_ip ON acceso (ip, resultado, fecha);
 CREATE INDEX IF NOT EXISTS ix_comunicacion_mail ON comunicacion_mail (comunicacion_id);
 CREATE INDEX IF NOT EXISTS ix_correo_adjunto_sha ON correo_adjunto (sha256);
 CREATE INDEX IF NOT EXISTS ix_correo_adjunto_estado ON correo_adjunto (estado);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_sii_factura_tramite ON sii_factura (cod_tramite);
+CREATE INDEX IF NOT EXISTS ix_sii_factura_cuit ON sii_factura (cuit, punto_venta, nro_comprobante);
+CREATE INDEX IF NOT EXISTS ix_sii_factura_estado ON sii_factura (estado);
 CREATE INDEX IF NOT EXISTS ix_anotacion_expediente ON anotacion (expediente_id, estado);
 CREATE INDEX IF NOT EXISTS ix_actualizacion_comunicacion ON comunicacion_actualizacion (comunicacion_id);
 CREATE INDEX IF NOT EXISTS ix_comunicacion_expediente ON comunicacion (expediente_id);
@@ -316,7 +345,7 @@ CREATE INDEX IF NOT EXISTS ix_comunicacion_estado ON comunicacion (estado, fecha
 CREATE INDEX IF NOT EXISTS ix_contacto_sap ON contacto (sap);
 """
 TABLAS_SEGUIMIENTO = ("comunicacion", "contacto", "comunicacion_actualizacion", "anotacion", "oc_area", "correo_adjunto",
-                      "comunicacion_mail", "usuario", "clave_especial")
+                      "comunicacion_mail", "usuario", "clave_especial", "sii_factura")
 
 # Columnas sumadas después a tablas de seguimiento que ya existen en las bases en uso: (tabla, columna, definición).
 # CREATE TABLE IF NOT EXISTS no las agrega a una tabla vieja; `inicializar` las suma con ALTER TABLE si faltan.
