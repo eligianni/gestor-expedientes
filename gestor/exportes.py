@@ -373,6 +373,74 @@ def hojas_extra_entrega(con, parametros):
 # Exportes que en Excel llevan más solapas (solo xlsx; CSV e imprimir siguen con la primera).
 HOJAS_EXTRA_XLSX = {"entrega": hojas_extra_entrega}
 
+def _etiquetas_entrega(con):
+    """{id de entrega: «HBI 12» o «HBI 12 — nombre»} para la columna «Entrega»."""
+    etiquetas = {}
+    for fila in con.execute("SELECT id, efector, numero, nombre FROM entrega").fetchall():
+        base = "%s %d" % (fila["efector"], fila["numero"])
+        nombre = (fila["nombre"] or "").strip()
+        etiquetas[fila["id"]] = base if not nombre or nombre == ("Entrega %d" % fila["numero"]) else "%s — %s" % (base, nombre)
+    return etiquetas
+
+
+def _carga_sii(sii):
+    """La carga en el SII, en palabras: el código de trámite si está, si no «Cargada»/«» según haya datos."""
+    if not sii:
+        return ""
+    if sii.get("cod_tramite"):
+        return sii["cod_tramite"]
+    return "Cargada" if any(sii.get(c) for c in ("nro_comprobante", "cae", "periodo", "fecha_ingreso")) else ""
+
+
+def _avance_en_palabras(etapas):
+    """Hasta qué parte del trámite se avanzó: el nombre de la última etapa hecha y su detalle."""
+    hechas = [e for e in etapas if e["hecha"]]
+    if not hechas:
+        return "Sin avanzar"
+    ultima = hechas[-1]
+    return "%s · %s" % (ultima["nombre"], ultima["detalle"]) if ultima.get("detalle") else ultima["nombre"]
+
+
+def exporte_expedientes(con, parametros):
+    """Todos los expedientes de pago como en la lista, con el avance en palabras, la carga en el SII y la entrega."""
+    estado = parametros.get("estado") or None
+    efector = parametros.get("efector") or None
+    if efector in ("", "Ambos"):
+        efector = None
+    sql = ("SELECT e.id, e.efector, e.oc, e.sap, p.razon_social, e.periodo, e.factura, e.estado, e.motivo_pendiente, "
+           "e.entrega_id, e.datos FROM expediente e LEFT JOIN proveedor p ON p.sap = e.sap WHERE e.tipo <> 'CENTRALIZADA'")
+    valores = []
+    for columna, valor in (("e.estado", estado), ("e.efector", efector), ("e.periodo", parametros.get("periodo") or None)):
+        if valor:
+            sql += " AND %s = ?" % columna
+            valores.append(valor)
+    if parametros.get("sap"):
+        sql += " AND e.sap = ?"
+        valores.append(util.sap_sin_ceros(str(parametros["sap"])))
+    sql += " ORDER BY e.periodo DESC, e.id DESC"
+    etiquetas = _etiquetas_entrega(con)
+    encabezados = ["N°", "Efector", "Proveedor", "OC", "Período", "Factura", "Importe", "Carga en SII",
+                   "Instancia", "Avance", "EX (GDE)", "Entrega"]
+    filas = []
+    for fila in con.execute(sql, valores).fetchall():
+        exp = dict(fila)
+        exp["datos"] = negocio._datos_de(exp)
+        sii = exp["datos"].get("sii") or {}
+        gde = exp["datos"].get("gde") or {}
+        centavos = (exp["datos"].get("factura") or {}).get("centavos")
+        instancia = negocio.instancia_del_expediente(exp)
+        instancia_texto = instancia["texto"] + (" · " + instancia["detalle"] if instancia.get("detalle") else "")
+        filas.append([
+            exp["id"], exp.get("efector") or "", exp.get("razon_social") or "", exp.get("oc") or "",
+            exp.get("periodo") or "", negocio.numero_factura_de(exp),
+            centavos if isinstance(centavos, int) and not isinstance(centavos, bool) else "",
+            _carga_sii(sii), instancia_texto, _avance_en_palabras(negocio.etapas_del_expediente(exp)),
+            gde.get("expediente") or "", etiquetas.get(exp.get("entrega_id"), ""),
+        ])
+    titulo = "Expedientes" + (" — %s" % efector if efector else "") + (" — %s" % estado if estado else "")
+    return titulo, encabezados, filas, ("Importe",)
+
+
 EXPORTES = {
     "consumo-oc": exporte_consumo_oc,
     "seguimiento-oc": exporte_seguimiento_oc,
@@ -380,6 +448,7 @@ EXPORTES = {
     "entrega": exporte_entrega,
     "calendario": exporte_calendario,
     "centralizadas": exporte_centralizadas,
+    "expedientes": exporte_expedientes,
 }
 FORMATOS = ("xlsx", "csv", "html")
 

@@ -2299,7 +2299,13 @@ async function listarExpedientes() {
   const visibles = expedientes.filter(vista[2]);
   vaciar(lista,
     barraLista(VISTAS_EXPEDIENTES.map(([clave, texto]) => [clave, texto, cuentas[clave]]), vista[0],
-      (clave) => { expEstado.vista = clave; listarExpedientes(); }, cuentaDe(visibles.length, "expediente", "expedientes"), null,
+      (clave) => { expEstado.vista = clave; listarExpedientes(); }, cuentaDe(visibles.length, "expediente", "expedientes"),
+      botonesExporte("expedientes", {
+        efector: estado.efector === "Ambos" ? "" : estado.efector,
+        estado: document.getElementById("filtro-estado").value.trim(),
+        periodo: document.getElementById("filtro-periodo").value.trim(),
+        sap: document.getElementById("filtro-sap").value.trim(),
+      }, "de todos los expedientes"),
       "Vistas de expedientes"),
     visibles.length ? tablaExpedientesLista(visibles) : el("p", { clase: "texto-suave", texto: "No hay expedientes en esta vista." }));
 }

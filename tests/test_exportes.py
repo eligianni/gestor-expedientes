@@ -122,6 +122,27 @@ class PruebaExportes(ayudas.CasoConServidor):
         self.assertTrue(entrega.startswith("REMITO;SII;PERIODO;"))
         self.assertIn("00001-00029461", entrega)
 
+    def test_expedientes_avance_sii_y_entrega(self):
+        for formato in ("xlsx", "csv", "html"):
+            with self.subTest(formato=formato):
+                self.assertEqual(self.servidor.get("/api/exportes/expedientes.%s" % formato).estado, 200)
+        con = db.conectar(self.entorno.ruta_base)
+        try:
+            titulo, encabezados, filas, moneda = exportes.exportar(con, "expedientes", {})
+        finally:
+            con.close()
+        self.assertIn("Expedientes", titulo)
+        for columna in ("N°", "Proveedor", "OC", "Período", "Factura", "Importe", "Carga en SII", "Instancia", "Avance",
+                        "EX (GDE)", "Entrega"):
+            self.assertIn(columna, encabezados)
+        self.assertEqual(moneda, ("Importe",))
+        fila = next(f for f in filas if f[encabezados.index("N°")] == self.exp["id"])
+        self.assertEqual(fila[encabezados.index("Instancia")].split(" · ")[0], "Firmado")
+        self.assertTrue(fila[encabezados.index("Avance")].startswith("Factura y SII"))
+        self.assertNotEqual(fila[encabezados.index("Carga en SII")], "")
+        self.assertTrue(fila[encabezados.index("Entrega")].startswith("HBI "))
+        self.assertIsInstance(fila[encabezados.index("Importe")], int)
+
     def test_exporte_desconocido_404(self):
         resp = self.servidor.get("/api/exportes/inexistente.xlsx")
         self.assertEqual(resp.estado, 404)
