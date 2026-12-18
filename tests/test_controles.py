@@ -156,6 +156,10 @@ class PruebaControlEstadoSii(unittest.TestCase):
         self.assertEqual(controles.control_sii_estado(self._ctx("aprobada")), [])
         self.assertEqual(controles.control_sii_estado(self._ctx("registrada_sap")), [])
 
+    def test_pendiente_de_validacion_no_marca(self):
+        # Es el estado normal antes de que la validemos nosotros: no debe avisar.
+        self.assertEqual(controles.control_sii_estado(self._ctx("pendiente_validacion")), [])
+
     def test_rechazada_es_error(self):
         res = controles.control_sii_estado(self._ctx("rechazada"))
         self.assertEqual([(r.codigo, r.nivel, r.ambito, r.referencia) for r in res],
@@ -169,7 +173,6 @@ class PruebaControlEstadoSii(unittest.TestCase):
 
     def test_pendientes_son_aviso(self):
         esperado = {
-            "pendiente_validacion": "Según el SII, la factura está pendiente de validación en el SII.",
             "pendiente_afip": "Según el SII, la factura está pendiente de autorización de AFIP.",
             "pendiente_inssjp": "Según el SII, la factura está pendiente de autorización del INSSJP.",
         }

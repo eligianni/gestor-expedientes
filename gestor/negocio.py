@@ -852,10 +852,40 @@ def buscar_sii_factura(con, cuit, numero_factura):
         return None
     filas = con.execute("SELECT * FROM sii_factura WHERE cuit = ? ORDER BY id DESC", (digitos,)).fetchall()
     for fila in filas:
-        combinado = "%s-%s" % (fila["punto_venta"], fila["nro_comprobante"])
-        if util.misma_factura(combinado, numero_factura):
+        if util.misma_factura(_factura_sii_combinada(fila), numero_factura):
             return dict(fila)
     return None
+
+
+def _factura_sii_combinada(fila):
+    """"punto de venta + número" tal como los guarda el SII (el N° del SII trunca los ceros del punto de venta,
+    así que esto SIEMPRE se compara con `util.misma_factura`, nunca por texto)."""
+    return "%s-%s" % (fila["punto_venta"] or "", fila["nro_comprobante"] or "")
+
+
+def clasificar_sii_facturas(con):
+    """Cruza lo consultado en el SII con los expedientes (por SAP del proveedor + N° de factura, `util.misma_factura`).
+    Devuelve {"sin_expediente": [...], "con_expediente": [...]}; "con_expediente" trae `expediente_id`/`expediente_estado`."""
+    expedientes = [
+        dict(f) for f in con.execute(
+            "SELECT id, oc, sap, factura, estado FROM expediente WHERE estado <> 'ANULADO' AND factura <> ''")
+    ]
+    sin_exp, con_exp = [], []
+    for fila in listar_sii_facturas(con):
+        combinada = _factura_sii_combinada(fila)
+        sap_sii = util.sap_sin_ceros(fila.get("sap") or "")
+        exp = next((e for e in expedientes
+                    if util.sap_sin_ceros(e["sap"] or "") == sap_sii
+                    and util.misma_factura(e["factura"], combinada)), None)
+        if exp is not None:
+            con_exp.append(dict(fila, expediente_id=exp["id"], expediente_estado=exp["estado"]))
+        else:
+            sin_exp.append(dict(fila))
+    return {"sin_expediente": sin_exp, "con_expediente": con_exp}
+
+
+def cantidad_sii_sin_expediente(con):
+    return len(clasificar_sii_facturas(con)["sin_expediente"])
 
 
 # Subrenglones (los del PDF de la OC: 1-10, 1-20…). No tienen columna propia: van en `renglon.crudo["_subrenglones"]`
@@ -3293,6 +3323,12 @@ def alertas(con, hoy=None, integridad_ok=True):
                              "%d expediente%s de OC centralizadas %s como común: pasal%s a validación centralizada en Centralizadas."
                              % (len(comunes), "" if len(comunes) == 1 else "s", "está" if len(comunes) == 1 else "están",
                                 "o" if len(comunes) == 1 else "os"), fecha=util.iso(hoy)))
+    sin_expediente = clasificar_sii_facturas(con)["sin_expediente"]
+    if sin_expediente:
+        n = len(sin_expediente)
+        lista.append(_alerta("sii_sin_expediente", 2,
+                             "%d factura%s en el SII sin expediente de pago: revisal%s en Facturas en el SII."
+                             % (n, "" if n == 1 else "s", "a" if n == 1 else "as"), fecha=util.iso(hoy)))
     if 1 <= dia_habil_del_mes(hoy) <= 5:
         lista.append(_alerta("informe_correctivos", 2, MENSAJE_INFORME_CORRECTIVOS, fecha=util.iso(hoy)))
     lista.sort(key=lambda a: (a["urgencia"], a["tipo"] != "base_con_errores", a["fecha"], a["oc"] or "",

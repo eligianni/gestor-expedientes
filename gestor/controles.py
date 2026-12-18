@@ -341,8 +341,8 @@ _SII_RECHAZOS = {
     "rechazada": "fue rechazada en el SII",
     "no_autorizada_afip": "no fue autorizada por AFIP",
 }
+# "pendiente de validación" NO se marca: es el estado normal antes de que la validemos nosotros.
 _SII_PENDIENTES = {
-    "pendiente_validacion": "está pendiente de validación en el SII",
     "pendiente_afip": "está pendiente de autorización de AFIP",
     "pendiente_inssjp": "está pendiente de autorización del INSSJP",
 }

@@ -1,6 +1,6 @@
 """Tabla sii_factura y su registro/lectura/vínculo (negocio). Datos sintéticos, sin portal."""
 from gestor import db, negocio
-from tests import ayudas
+from tests import ayudas, datos_prueba
 
 
 def _factura(cod="ABC1", estado="aprobada", **extra):
@@ -110,6 +110,54 @@ class PruebaVinculo(ayudas.CasoConEntorno):
     def test_sin_datos_devuelve_none(self):
         self.assertIsNone(negocio.buscar_sii_factura(self.con, "", "0014-00026587"))
         self.assertIsNone(negocio.buscar_sii_factura(self.con, "30111111117", ""))
+
+
+class PruebaBandeja(ayudas.CasoConEntorno):
+    """Clasificación de lo consultado en el SII contra los expedientes (bandeja + alerta de Inicio)."""
+
+    def setUp(self):
+        super().setUp()
+        self.ruta = self.entorno.ruta_base
+        db.inicializar(self.ruta, self.entorno.config["parametros_iniciales"])
+        self.con = db.conectar(self.ruta)
+        self.addCleanup(self.con.close)
+        self.exp = datos_prueba.armar_expediente_efia(self.con)  # sap 77170, factura 0003B00031812
+
+    def _del_expediente(self, cod="T1"):
+        # El SII trunca los ceros del punto de venta: "0003" llega como "3".
+        return _factura(cod, sap="0077170", punto_venta="3", nro_comprobante="00031812")
+
+    def _otra(self, cod="T2"):
+        return _factura(cod, sap="99999", punto_venta="0001", nro_comprobante="00000005")
+
+    def test_factura_con_expediente_aunque_trunque_el_punto_de_venta(self):
+        negocio.registrar_facturas_sii(self.con, [self._del_expediente()])
+        clas = negocio.clasificar_sii_facturas(self.con)
+        self.assertEqual([f["cod_tramite"] for f in clas["con_expediente"]], ["T1"])
+        self.assertEqual(clas["con_expediente"][0]["expediente_id"], self.exp["id"])
+        self.assertEqual(clas["con_expediente"][0]["expediente_estado"], self.exp["estado"])
+        self.assertEqual(clas["sin_expediente"], [])
+
+    def test_factura_sin_expediente(self):
+        negocio.registrar_facturas_sii(self.con, [self._otra()])
+        clas = negocio.clasificar_sii_facturas(self.con)
+        self.assertEqual([f["cod_tramite"] for f in clas["sin_expediente"]], ["T2"])
+        self.assertEqual(clas["con_expediente"], [])
+        self.assertEqual(negocio.cantidad_sii_sin_expediente(self.con), 1)
+
+    def test_expediente_anulado_no_la_captura(self):
+        negocio.anular_expediente(self.con, self.exp["id"], self.exp["version"], "prueba")
+        negocio.registrar_facturas_sii(self.con, [self._del_expediente()])
+        clas = negocio.clasificar_sii_facturas(self.con)
+        self.assertEqual([f["cod_tramite"] for f in clas["sin_expediente"]], ["T1"])
+        self.assertEqual(clas["con_expediente"], [])
+
+    def test_alerta_de_inicio(self):
+        negocio.registrar_facturas_sii(self.con, [self._del_expediente(), self._otra()])
+        sii = [a for a in negocio.alertas(self.con) if a["tipo"] == "sii_sin_expediente"]
+        self.assertEqual(len(sii), 1)
+        self.assertEqual(sii[0]["mensaje"],
+                         "1 factura en el SII sin expediente de pago: revisala en Facturas en el SII.")
 
 
 if __name__ == "__main__":
