@@ -2040,6 +2040,9 @@ def contexto_controles(con, id_expediente):
                 "AND estado <> 'ANULADO' AND factura <> '' ORDER BY id", (expediente["sap"], expediente["id"]),
             )
         ]
+    sii_portal = None
+    if expediente.get("factura") and proveedor and proveedor.get("cuit"):
+        sii_portal = buscar_sii_factura(con, proveedor["cuit"], expediente["factura"])
     return {
         "expediente": expediente,
         "oc": oc,
@@ -2049,6 +2052,7 @@ def contexto_controles(con, id_expediente):
         "parametros": db.leer_parametros(con),
         "otros_de_la_oc": otros_oc,
         "otros_del_proveedor": otros_proveedor,
+        "sii_portal": sii_portal,
     }
 
 

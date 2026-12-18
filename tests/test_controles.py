@@ -140,3 +140,71 @@ class PruebaPeriodoSii(unittest.TestCase):
         mal = controles.control_sii_periodo(self._ctx("2026-09", "2026-09-15", "2026-10-14", "2026-09"))
         self.assertEqual(mal[0].mensaje, "El período cargado en el SII (2026-09) no es el del período validado (2026-10, "
                                          "el mes en que termina el 15/09/2026 al 14/10/2026).")
+
+
+class PruebaControlEstadoSii(unittest.TestCase):
+    """El estado consultado en el portal del SII (no el texto pegado a mano) marca error o aviso."""
+
+    def _ctx(self, estado):
+        return {"sii_portal": {"estado": estado}}
+
+    def test_sin_consulta_al_portal_no_marca(self):
+        self.assertEqual(controles.control_sii_estado({}), [])
+        self.assertEqual(controles.control_sii_estado({"sii_portal": None}), [])
+
+    def test_aprobada_no_marca(self):
+        self.assertEqual(controles.control_sii_estado(self._ctx("aprobada")), [])
+        self.assertEqual(controles.control_sii_estado(self._ctx("registrada_sap")), [])
+
+    def test_rechazada_es_error(self):
+        res = controles.control_sii_estado(self._ctx("rechazada"))
+        self.assertEqual([(r.codigo, r.nivel, r.ambito, r.referencia) for r in res],
+                         [("sii_estado", "error", "sii", "estado")])
+        self.assertEqual(res[0].mensaje, "Según el SII, la factura fue rechazada en el SII.")
+
+    def test_no_autorizada_afip_es_error(self):
+        res = controles.control_sii_estado(self._ctx("no_autorizada_afip"))
+        self.assertEqual([r.nivel for r in res], ["error"])
+        self.assertEqual(res[0].mensaje, "Según el SII, la factura no fue autorizada por AFIP.")
+
+    def test_pendientes_son_aviso(self):
+        esperado = {
+            "pendiente_validacion": "Según el SII, la factura está pendiente de validación en el SII.",
+            "pendiente_afip": "Según el SII, la factura está pendiente de autorización de AFIP.",
+            "pendiente_inssjp": "Según el SII, la factura está pendiente de autorización del INSSJP.",
+        }
+        for estado, mensaje in esperado.items():
+            res = controles.control_sii_estado(self._ctx(estado))
+            self.assertEqual([r.nivel for r in res], ["aviso"], estado)
+            self.assertEqual(res[0].mensaje, mensaje)
+
+
+class PruebaEstadoSiiEnContexto(ayudas.CasoConEntorno):
+    """La consulta del portal se enlaza por CUIT del proveedor + N° de factura y llega a `controlar`."""
+
+    def setUp(self):
+        super().setUp()
+        db.inicializar(self.entorno.ruta_base, self.entorno.config["parametros_iniciales"])
+        self.con = db.conectar(self.entorno.ruta_base)
+        self.addCleanup(self.con.close)
+        self.exp = datos_prueba.armar_expediente_efia(self.con)
+        self.con.execute("UPDATE proveedor SET cuit = '30711111118' WHERE sap = '77170'")
+
+    def _registrar(self, estado):
+        negocio.registrar_facturas_sii(self.con, [{
+            "cod_tramite": "EFIA-1", "cuit": "30711111118",
+            "punto_venta": "0003", "nro_comprobante": "00031812", "estado": estado,
+        }])
+
+    def test_rechazada_aparece_en_controlar(self):
+        self._registrar("rechazada")
+        res = _por_codigo(controles.controlar(self.con, self.exp["id"]), "sii_estado")
+        self.assertEqual([r["nivel"] for r in res], ["error"])
+        self.assertEqual(res[0]["mensaje"], "Según el SII, la factura fue rechazada en el SII.")
+
+    def test_sin_factura_en_el_portal_no_marca(self):
+        self.assertEqual(_por_codigo(controles.controlar(self.con, self.exp["id"]), "sii_estado"), [])
+
+    def test_aprobada_no_marca(self):
+        self._registrar("aprobada")
+        self.assertEqual(_por_codigo(controles.controlar(self.con, self.exp["id"]), "sii_estado"), [])

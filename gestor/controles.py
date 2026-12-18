@@ -336,6 +336,32 @@ def control_sii_destino(ctx):
     ]
 
 
+# Estado de la factura en el portal del SII (lo consultado, no el texto que se pega a mano).
+_SII_RECHAZOS = {
+    "rechazada": "fue rechazada en el SII",
+    "no_autorizada_afip": "no fue autorizada por AFIP",
+}
+_SII_PENDIENTES = {
+    "pendiente_validacion": "está pendiente de validación en el SII",
+    "pendiente_afip": "está pendiente de autorización de AFIP",
+    "pendiente_inssjp": "está pendiente de autorización del INSSJP",
+}
+
+
+def control_sii_estado(ctx):
+    factura_sii = ctx.get("sii_portal")
+    if not factura_sii:
+        return []
+    estado = factura_sii.get("estado") or ""
+    if estado in _SII_RECHAZOS:
+        return [Resultado("sii_estado", "error", "sii",
+                          "Según el SII, la factura %s." % _SII_RECHAZOS[estado], "estado")]
+    if estado in _SII_PENDIENTES:
+        return [Resultado("sii_estado", "aviso", "sii",
+                          "Según el SII, la factura %s." % _SII_PENDIENTES[estado], "estado")]
+    return []
+
+
 # --- Remitos -----------------------------------------------------------------------
 
 def control_remito_fuera_de_periodo(ctx):
@@ -522,6 +548,7 @@ CONTROLES = [
     control_sii_coincide,
     control_sii_periodo,
     control_sii_destino,
+    control_sii_estado,
     control_remito_fuera_de_periodo,
     control_codigo_remito_distinto,
     control_formato_remito,
