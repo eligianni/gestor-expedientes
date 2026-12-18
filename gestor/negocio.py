@@ -788,6 +788,106 @@ def _procesar_adjunto(con, id_adjunto, numero):
     db.actualizar_con_version(con, "correo_adjunto", {"id": fila["id"]}, fila["version"], {"estado": "PROCESADO"})
 
 
+# --- Facturas del SII -------------------------------------------------------
+# Espejo de lo que el portal del SII tiene cargado (lo llena la lectura del portal, solo lectura del lado del SII).
+# Se vincula con el expediente por CUIT + número de factura; nunca da de baja ni cambia nada en el portal.
+
+_COLUMNAS_TEXTO_SII = ("cuit", "sap", "razon_social", "periodo", "punto_venta", "nro_comprobante", "ugl",
+                       "fecha_emision", "tipo_servicio", "estado", "orden_compra", "area_receptora", "cae",
+                       "fecha_ingreso_sii", "factura_pdf_url")
+
+
+def _columnas_sii(factura):
+    """Toma de una factura leída del SII solo las columnas presentes (así el detalle enriquece sin pisar con vacíos)."""
+    fila = {}
+    if "id_tramite" in factura:
+        fila["id_tramite"] = factura["id_tramite"]
+    if "monto_centavos" in factura:
+        fila["monto_centavos"] = factura["monto_centavos"]
+    if "contabilizada" in factura:
+        fila["contabilizada"] = 1 if factura["contabilizada"] else 0
+    for columna in _COLUMNAS_TEXTO_SII:
+        if columna in factura:
+            fila[columna] = factura[columna] or ""
+    return fila
+
+
+def registrar_facturas_sii(con, facturas):
+    """Guarda/actualiza en `sii_factura` lo leído del SII, por `cod_tramite`. Idempotente: vuelve a leer y solo
+    cambia lo que cambió. Devuelve {"nuevas", "actualizadas"}."""
+    nuevas = actualizadas = 0
+    with db.transaccion(con):
+        for factura in facturas:
+            cod = str(factura.get("cod_tramite") or "").strip()
+            if not cod:
+                continue
+            datos = _columnas_sii(factura)
+            existe = con.execute("SELECT * FROM sii_factura WHERE cod_tramite = ?", (cod,)).fetchone()
+            if existe is None:
+                db.insertar(con, "sii_factura",
+                            dict(datos, cod_tramite=cod, consultado=db.ahora_utc(), usuario=db.usuario_actual()))
+                nuevas += 1
+            else:
+                cambios = {k: v for k, v in datos.items() if existe[k] != v}
+                cambios["consultado"] = db.ahora_utc()
+                db.actualizar_con_version(con, "sii_factura", {"id": existe["id"]}, existe["version"],
+                                          cambios, accion="IMPORTACION")
+                actualizadas += 1
+    return {"nuevas": nuevas, "actualizadas": actualizadas}
+
+
+def listar_sii_facturas(con, estado=None):
+    """Facturas del SII guardadas, la última por período primero. `estado` filtra por la clave normalizada."""
+    if estado:
+        filas = con.execute("SELECT * FROM sii_factura WHERE estado = ? ORDER BY periodo DESC, id DESC", (estado,))
+    else:
+        filas = con.execute("SELECT * FROM sii_factura ORDER BY periodo DESC, id DESC")
+    return [dict(fila) for fila in filas]
+
+
+def buscar_sii_factura(con, cuit, numero_factura):
+    """La factura del SII que coincide con ese CUIT y número (punto de venta + número, `util.misma_factura`), o None."""
+    digitos = re.sub(r"\D", "", str(cuit or ""))
+    if not digitos or not numero_factura:
+        return None
+    filas = con.execute("SELECT * FROM sii_factura WHERE cuit = ? ORDER BY id DESC", (digitos,)).fetchall()
+    for fila in filas:
+        if util.misma_factura(_factura_sii_combinada(fila), numero_factura):
+            return dict(fila)
+    return None
+
+
+def _factura_sii_combinada(fila):
+    """"punto de venta + número" tal como los guarda el SII (el N° del SII trunca los ceros del punto de venta,
+    así que esto SIEMPRE se compara con `util.misma_factura`, nunca por texto)."""
+    return "%s-%s" % (fila["punto_venta"] or "", fila["nro_comprobante"] or "")
+
+
+def clasificar_sii_facturas(con):
+    """Cruza lo consultado en el SII con los expedientes (por SAP del proveedor + N° de factura, `util.misma_factura`).
+    Devuelve {"sin_expediente": [...], "con_expediente": [...]}; "con_expediente" trae `expediente_id`/`expediente_estado`."""
+    expedientes = [
+        dict(f) for f in con.execute(
+            "SELECT id, oc, sap, factura, estado FROM expediente WHERE estado <> 'ANULADO' AND factura <> ''")
+    ]
+    sin_exp, con_exp = [], []
+    for fila in listar_sii_facturas(con):
+        combinada = _factura_sii_combinada(fila)
+        sap_sii = util.sap_sin_ceros(fila.get("sap") or "")
+        exp = next((e for e in expedientes
+                    if util.sap_sin_ceros(e["sap"] or "") == sap_sii
+                    and util.misma_factura(e["factura"], combinada)), None)
+        if exp is not None:
+            con_exp.append(dict(fila, expediente_id=exp["id"], expediente_estado=exp["estado"]))
+        else:
+            sin_exp.append(dict(fila))
+    return {"sin_expediente": sin_exp, "con_expediente": con_exp}
+
+
+def cantidad_sii_sin_expediente(con):
+    return len(clasificar_sii_facturas(con)["sin_expediente"])
+
+
 # Subrenglones (los del PDF de la OC: 1-10, 1-20…). No tienen columna propia: van en `renglon.crudo["_subrenglones"]`
 # y la importación del z_compras2 los conserva. Su cantidad es la que va en el certificado de validación.
 CLAVE_SUBRENGLONES = "_subrenglones"
@@ -1970,6 +2070,9 @@ def contexto_controles(con, id_expediente):
                 "AND estado <> 'ANULADO' AND factura <> '' ORDER BY id", (expediente["sap"], expediente["id"]),
             )
         ]
+    sii_portal = None
+    if expediente.get("factura") and proveedor and proveedor.get("cuit"):
+        sii_portal = buscar_sii_factura(con, proveedor["cuit"], expediente["factura"])
     return {
         "expediente": expediente,
         "oc": oc,
@@ -1979,6 +2082,7 @@ def contexto_controles(con, id_expediente):
         "parametros": db.leer_parametros(con),
         "otros_de_la_oc": otros_oc,
         "otros_del_proveedor": otros_proveedor,
+        "sii_portal": sii_portal,
     }
 
 
@@ -3219,6 +3323,12 @@ def alertas(con, hoy=None, integridad_ok=True):
                              "%d expediente%s de OC centralizadas %s como común: pasal%s a validación centralizada en Centralizadas."
                              % (len(comunes), "" if len(comunes) == 1 else "s", "está" if len(comunes) == 1 else "están",
                                 "o" if len(comunes) == 1 else "os"), fecha=util.iso(hoy)))
+    sin_expediente = clasificar_sii_facturas(con)["sin_expediente"]
+    if sin_expediente:
+        n = len(sin_expediente)
+        lista.append(_alerta("sii_sin_expediente", 2,
+                             "%d factura%s en el SII sin expediente de pago: revisal%s en Facturas en el SII."
+                             % (n, "" if n == 1 else "s", "a" if n == 1 else "as"), fecha=util.iso(hoy)))
     if 1 <= dia_habil_del_mes(hoy) <= 5:
         lista.append(_alerta("informe_correctivos", 2, MENSAJE_INFORME_CORRECTIVOS, fecha=util.iso(hoy)))
     lista.sort(key=lambda a: (a["urgencia"], a["tipo"] != "base_con_errores", a["fecha"], a["oc"] or "",
