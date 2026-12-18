@@ -22,7 +22,7 @@ import urllib.request
 from urllib.parse import parse_qs, quote, urlsplit
 
 from gestor import (APP_ID, __version__, auth, comprobantes, config, controles, correo, db, docx_gen, exportes, factura_pdf, importar, migracion, negocio,
-                    oc_pdf, pdf_texto, tablas, textos, xlsx, xlsx_escritor)
+                    oc_pdf, pdf_texto, textos, xlsx, xlsx_escritor)
 
 WEB = config.RAIZ / "web"
 
@@ -658,25 +658,6 @@ def oc_pdf_aplicar(h, m, cuerpo):
     return 200, _ok(negocio.aplicar_oc_pdf(h.conexion(), m.group("numero"), leer_json(h, cuerpo)))
 
 
-def tabla_ver(h, m, cuerpo):
-    try:
-        return 200, _ok(tablas.tabla(h.conexion(), m.group("nombre"), _efector_filtro(_consulta(h).get("efector"))))
-    except tablas.TablaDesconocida as error:
-        raise ErrorHTTP(404, "no_encontrado", str(error)) from None
-
-
-def tabla_exportar(h, m, cuerpo):
-    """Formulario (campo `datos` con JSON) → .xlsx de lo que se ve en la tabla. Se envía con un <form>, no con fetch,
-    para que el navegador descargue el archivo."""
-    try:
-        campos = parse_qs(cuerpo.decode("utf-8"), keep_blank_values=True)
-        pedido = json.loads((campos.get("datos") or [""])[0])
-        contenido, nombre = tablas.exportar_xlsx(pedido)
-    except (UnicodeDecodeError, ValueError) as error:
-        raise validacion("No se pudo exportar la tabla: %s" % error) from None
-    return 200, Archivo(contenido, xlsx_escritor.TIPO_XLSX, nombre)
-
-
 def renglon_agregar(h, m, cuerpo):
     return 200, _ok(negocio.agregar_renglon(h.conexion(), m.group("numero"), leer_json(h, cuerpo)))
 
@@ -1219,8 +1200,6 @@ RUTAS = [
     ("GET", re.compile(r"/api/correo/adjuntos/(?P<id>\d+)/pdf"), correo_adjunto_pdf),
     ("POST", re.compile(r"/api/oc/desde-pdf"), oc_nueva_crear),
     ("POST", re.compile(r"/api/oc/(?P<numero>\d+)/pdf"), oc_pdf_leer),
-    ("GET", re.compile(r"/api/tablas/(?P<nombre>[a-z]+)"), tabla_ver),
-    ("POST", re.compile(r"/api/tablas/exportar\.xlsx"), tabla_exportar),
     ("POST", re.compile(r"/api/oc/(?P<numero>\d+)/pdf/aplicar"), oc_pdf_aplicar),
     ("PUT", re.compile(r"/api/oc/(?P<numero>\d+)/renglones/(?P<pos>\d+)"), renglon_editar),
     ("GET", re.compile(r"/api/inicio/alertas"), inicio_alertas),

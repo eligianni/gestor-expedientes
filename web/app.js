@@ -184,14 +184,12 @@ const AL_MOSTRAR = {
   "pantalla-configuracion": cargarConfiguracion,
   "pantalla-centralizadas": cargarCentralizadas,
   "pantalla-ayuda": cargarAyuda,
-  "pantalla-tablas": cargarTablas,
   "pantalla-proveedores": cargarProveedores,
   "pantalla-comunicaciones": cargarComunicaciones,
 };
 
 function mostrarPantalla(id, enfocar) {
   if (!document.getElementById(id)) id = "pantalla-inicio";
-  if (id !== "pantalla-tablas") document.body.classList.remove("vista-amplia");
   estado.pantalla = id;
   estado.recargar = AL_MOSTRAR[id] || null;
   for (const seccion of document.querySelectorAll("main > section")) {
@@ -2305,7 +2303,7 @@ async function listarExpedientes() {
 }
 
 function normalizarBusqueda(texto) {
-  return String(texto || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+  return String(texto ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
 }
 
 // Inicio: cuántas alertas se ven de entrada en «Para hoy» (las más urgentes primero); el resto, en «Ver N más».
@@ -3266,7 +3264,9 @@ const MESES_NOMBRE = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "ju
   "noviembre", "diciembre"];
 
 function fechaCorta(iso) {
-  return iso ? iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4) : "";
+  if (!iso) return "";
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  return m ? m[3] + "/" + m[2] + "/" + m[1] : String(iso);
 }
 
 /** Período del expediente: sugerido por la fecha de los remitos (bienes: el mes del remito; servicios: según la OC),
@@ -5997,8 +5997,9 @@ async function importarCentralizadas(confirmar) {
 }
 
 function irAOC(numero) {
-  ocEstado.ficha = { oc: { numero } };
-  mostrarPantalla("pantalla-oc", true);
+  ocEstado.ficha = null;
+  mostrarPantalla("pantalla-oc", false);
+  abrirFichaOC(numero);
 }
 
 /** Abre la validación del mes; si no existe, la crea (OC + efector) y la abre en el paso de remitos. */
@@ -6031,410 +6032,6 @@ async function cargarAyuda() {
   destino.textContent = datos ? datos.markdown : "No se pudo cargar el instructivo.";
 }
 
-
-// --- Tablas: vistas con columnas, orden, filtros y exportación a Excel ------------------------------------------
-// El servidor manda todas las filas; el filtrado y el orden se hacen acá. Excel recibe exactamente lo que se ve.
-// Las vistas (columnas, orden y filtros) se recuerdan en esta PC; también se pueden guardar con nombre.
-
-const TABLAS_DISPONIBLES = [["expedientes", "Expedientes"], ["oc", "Órdenes de compra"], ["renglones", "Renglones de OC"],
-  ["entregas", "Entregas"]];
-const COLUMNAS_A_LA_IZQUIERDA = new Set(["razon_social", "objeto", "descripcion", "proveedores", "nombre", "observaciones",
-  "motivo_pendiente", "motivo_anulacion", "remitos", "estados_expedientes"]);
-const TABLA_FILAS_POR_TANDA = 300;
-const tablaEstado = { nombre: "expedientes", datos: null, vista: null, mostrar: TABLA_FILAS_POR_TANDA };
-
-function guardadoLocal(clave, valor) {
-  try {
-    if (valor === undefined) return JSON.parse(localStorage.getItem("gestor.tablas." + clave) || "null");
-    localStorage.setItem("gestor.tablas." + clave, JSON.stringify(valor));
-  } catch (error) { /* sin almacenamiento local: la vista no se recuerda */ }
-  return null;
-}
-
-function vistaPredeterminada(columnas) {
-  return { visibles: columnas.filter((c) => c.visible).map((c) => c.clave), orden: null, filtros: {}, buscar: "" };
-}
-
-function normalizarBusqueda(texto) {
-  return String(texto ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
-}
-
-function fechaCorta(iso) {
-  if (!iso) return "";
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
-  return m ? m[3] + "/" + m[2] + "/" + m[1] : String(iso);
-}
-
-function textoCelda(columna, valor) {
-  if (valor === null || valor === undefined || valor === "") return "";
-  if (columna.clave === "tipo" && tablaEstado.nombre === "expedientes") {
-    return (TIPOS_EXPEDIENTE.find(([v]) => v === valor) || [null, valor])[1];
-  }
-  if (columna.clave === "tipo" && tablaEstado.nombre === "oc") return TIPOS_OC_TEXTO[valor] || valor;
-  switch (columna.tipo) {
-    case "moneda": return formatoPesos(valor);
-    case "fecha": return fechaCorta(valor);
-    case "fecha_hora": return formatoFechaHora(valor);
-    case "si_no": return valor ? "Sí" : "No";
-    case "cantidad": return String(valor).replace(".", ",");
-    default: return String(valor);
-  }
-}
-
-/** Valor comparable: números para montos y cantidades, ISO para fechas, texto normalizado para el resto. */
-function valorOrden(columna, valor) {
-  if (valor === null || valor === undefined || valor === "") return null;
-  if (["moneda", "numero", "cantidad", "si_no"].includes(columna.tipo)) return Number(valor);
-  if (columna.tipo === "fecha" || columna.tipo === "fecha_hora") return String(valor);
-  return normalizarBusqueda(valor);
-}
-
-function valorDelFiltro(columna, texto) {
-  const t = texto.trim();
-  if (columna.tipo === "moneda") return pesosACentavos(t);
-  if (["numero", "cantidad"].includes(columna.tipo)) return Number(t.replace(/\./g, "").replace(",", "."));
-  if (columna.tipo === "fecha" || columna.tipo === "fecha_hora") {
-    const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(t);
-    return m ? m[3] + "-" + m[2].padStart(2, "0") + "-" + m[1].padStart(2, "0") : t;
-  }
-  return normalizarBusqueda(t);
-}
-
-/** Filtro de una columna: texto que contiene; en números y fechas también >, <, >=, <=, = y rangos "a..b". */
-function cumpleFiltro(columna, valor, filtro) {
-  if (filtro === undefined || filtro === null || String(filtro).trim() === "") return true;
-  if (filtro === "(vacío)") return valor === null || valor === undefined || valor === "";
-  if (columna.tipo === "si_no") return String(valor ? 1 : 0) === filtro;
-  const comparable = ["moneda", "numero", "cantidad", "fecha", "fecha_hora"].includes(columna.tipo);
-  if (comparable) {
-    const actual = valorOrden(columna, valor);
-    const rango = /^(.+?)\.\.(.+)$/.exec(filtro);
-    const comparacion = /^(>=|<=|>|<|=)\s*(.+)$/.exec(filtro.trim());
-    if (rango || comparacion) {
-      if (actual === null) return false;
-      const v = columna.tipo === "fecha_hora" ? String(actual).slice(0, 10) : actual;
-      if (rango) {
-        const desde = valorDelFiltro(columna, rango[1]);
-        const hasta = valorDelFiltro(columna, rango[2]);
-        return v >= desde && v <= hasta;
-      }
-      const objetivo = valorDelFiltro(columna, comparacion[2]);
-      return { ">=": v >= objetivo, "<=": v <= objetivo, ">": v > objetivo, "<": v < objetivo, "=": v === objetivo }[comparacion[1]];
-    }
-  }
-  if (filtro.startsWith("=")) return normalizarBusqueda(textoCelda(columna, valor)) === normalizarBusqueda(filtro.slice(1));
-  return normalizarBusqueda(textoCelda(columna, valor)).includes(normalizarBusqueda(filtro));
-}
-
-function filasVisibles() {
-  const { datos, vista } = tablaEstado;
-  const columnas = new Map(datos.columnas.map((c) => [c.clave, c]));
-  const visibles = vista.visibles.filter((c) => columnas.has(c)).map((c) => columnas.get(c));
-  const buscar = normalizarBusqueda(vista.buscar);
-  let filas = datos.filas.filter((fila) => {
-    for (const [clave, filtro] of Object.entries(vista.filtros)) {
-      if (columnas.has(clave) && !cumpleFiltro(columnas.get(clave), fila[clave], filtro)) return false;
-    }
-    if (buscar) return visibles.some((c) => normalizarBusqueda(textoCelda(c, fila[c.clave])).includes(buscar));
-    return true;
-  });
-  if (vista.orden && columnas.has(vista.orden.clave)) {
-    const columna = columnas.get(vista.orden.clave);
-    const signo = vista.orden.asc ? 1 : -1;
-    filas = filas.slice().sort((a, b) => {
-      const x = valorOrden(columna, a[columna.clave]);
-      const y = valorOrden(columna, b[columna.clave]);
-      if (x === y) return 0;
-      if (x === null) return 1;
-      if (y === null) return -1;
-      return (x < y ? -1 : 1) * signo;
-    });
-  }
-  return { visibles, filas };
-}
-
-async function cargarTablas() {
-  const raiz = document.getElementById("tablas-raiz");
-  cargando(raiz);
-  const parametros = new URLSearchParams();
-  if (estado.efector !== "Ambos") parametros.set("efector", estado.efector);
-  const datos = await api("GET", "/api/tablas/" + tablaEstado.nombre + "?" + parametros.toString());
-  if (!datos) { vaciar(raiz); return; }
-  tablaEstado.datos = datos;
-  tablaEstado.vista = guardadoLocal("actual." + tablaEstado.nombre) || vistaPredeterminada(datos.columnas);
-  tablaEstado.mostrar = TABLA_FILAS_POR_TANDA;
-  pintarTablas();
-}
-
-function recordarVista() {
-  guardadoLocal("actual." + tablaEstado.nombre, tablaEstado.vista);
-}
-
-function vistasGuardadas() {
-  return guardadoLocal("guardadas." + tablaEstado.nombre) || {};
-}
-
-function pintarTablas() {
-  const raiz = document.getElementById("tablas-raiz");
-  const { datos, vista } = tablaEstado;
-  const elegirTabla = selector(tablaEstado.nombre, TABLAS_DISPONIBLES);
-  elegirTabla.id = "tablas-nombre";
-  elegirTabla.addEventListener("change", () => { tablaEstado.nombre = elegirTabla.value; cargarTablas(); });
-
-  const guardadas = vistasGuardadas();
-  const elegirVista = selector("", [["", "— Elegir una vista guardada —"], ...Object.keys(guardadas).sort().map((n) => [n, n])]);
-  elegirVista.id = "tablas-vista";
-  elegirVista.addEventListener("change", () => {
-    if (!elegirVista.value) return;
-    tablaEstado.vista = JSON.parse(JSON.stringify(guardadas[elegirVista.value]));
-    tablaEstado.mostrar = TABLA_FILAS_POR_TANDA;
-    recordarVista();
-    pintarTablas();
-    mostrarAviso("Vista «" + elegirVista.value + "» aplicada.", "exito");
-  });
-
-  const buscar = entrada(vista.buscar, { type: "search", placeholder: "Buscar en las columnas visibles", autocomplete: "off" });
-  buscar.id = "tablas-buscar";
-  let espera = null;
-  buscar.addEventListener("input", () => {
-    clearTimeout(espera);
-    espera = setTimeout(() => { vista.buscar = buscar.value; recordarVista(); pintarCuerpoTabla(); }, 200);
-  });
-
-  const controles = el("div", { clase: "panel formulario filtros" },
-    el("div", { clase: "campo" }, el("label", { for: "tablas-nombre", texto: "Tabla" }), elegirTabla),
-    el("div", { clase: "campo campo-buscar" }, el("label", { for: "tablas-buscar", texto: "Buscar" }), buscar),
-    el("div", { clase: "campo" }, el("label", { for: "tablas-vista", texto: "Vistas guardadas" }), elegirVista),
-    el("div", { clase: "acciones" },
-      el("button", { type: "button", clase: "secundario", texto: "Guardar vista…", onclick: guardarVistaConNombre }),
-      Object.keys(guardadas).length
-        ? el("button", { type: "button", clase: "secundario", texto: "Borrar vista…", onclick: borrarVistaGuardada }) : null,
-      el("button", { type: "button", clase: "secundario", texto: "Limpiar filtros", onclick: () => {
-        vista.filtros = {}; vista.buscar = ""; recordarVista(); pintarTablas(); } }),
-      el("button", { type: "button", clase: "secundario", texto: "Restablecer vista", onclick: () => {
-        tablaEstado.vista = vistaPredeterminada(datos.columnas); recordarVista(); pintarTablas(); } }),
-      el("button", { type: "button", texto: "Exportar a Excel", onclick: exportarTablaExcel }),
-      el("button", { type: "button", clase: "secundario", id: "tablas-amplia",
-        texto: document.body.classList.contains("vista-amplia") ? "Salir de la vista amplia" : "Ver más grande",
-        "aria-pressed": document.body.classList.contains("vista-amplia") ? "true" : "false", onclick: alternarVistaAmplia })));
-
-  const casillasColumnas = datos.columnas.map((c) => {
-    const id = "tablas-col-" + c.clave;
-    const control = el("input", { type: "checkbox", id });
-    control.checked = vista.visibles.includes(c.clave);
-    control.addEventListener("change", () => {
-      const orden = datos.columnas.map((x) => x.clave);
-      const visibles = new Set(vista.visibles);
-      if (control.checked) visibles.add(c.clave); else visibles.delete(c.clave);
-      vista.visibles = orden.filter((x) => visibles.has(x));
-      recordarVista();
-      pintarTablas();
-      const otra = document.getElementById(id);
-      if (otra) { otra.closest("details").open = true; otra.focus(); }
-    });
-    return el("div", { clase: "campo campo-casilla" }, control, el("label", { for: id, texto: c.titulo }));
-  });
-  const elegirColumnas = el("details", { clase: "panel elegir-columnas" },
-    el("summary", { texto: "Columnas (" + vista.visibles.length + " de " + datos.columnas.length + ")" }),
-    el("div", { clase: "grilla-columnas" }, ...casillasColumnas));
-
-  vaciar(raiz, controles, elegirColumnas,
-    el("p", { id: "tablas-resumen", clase: "texto-suave", role: "status" }),
-    el("div", { id: "tablas-tabla" }));
-  pintarCuerpoTabla(true);
-}
-
-function filtroDeColumna(columna, filas) {
-  const { vista } = tablaEstado;
-  const actual = vista.filtros[columna.clave] || "";
-  const etiqueta = "Filtrar " + columna.titulo;
-  const aplicar = (valor) => {
-    if (valor) vista.filtros[columna.clave] = valor; else delete vista.filtros[columna.clave];
-    tablaEstado.mostrar = TABLA_FILAS_POR_TANDA;
-    recordarVista();
-    pintarCuerpoTabla();
-  };
-  if (columna.tipo === "si_no") {
-    const control = selector(actual, [["", "Todos"], ["1", "Sí"], ["0", "No"]]);
-    control.setAttribute("aria-label", etiqueta);
-    control.addEventListener("change", () => aplicar(control.value));
-    return control;
-  }
-  if (columna.tipo === "texto") {
-    const distintos = [...new Set(tablaEstado.datos.filas.map((f) => f[columna.clave] ?? ""))];
-    if (distintos.length > 1 && distintos.length <= 15) {
-      const opciones = [["", "Todos"], ...distintos.filter((v) => v !== "").sort().map((v) => ["=" + v, v])];
-      if (distintos.includes("")) opciones.push(["(vacío)", "(vacío)"]);
-      const control = selector(actual, opciones);
-      control.setAttribute("aria-label", etiqueta);
-      control.addEventListener("change", () => aplicar(control.value));
-      return control;
-    }
-  }
-  const pista = { moneda: "ej. >100000", numero: "ej. >10", cantidad: "ej. >0", fecha: "ej. >=01/08/2026", fecha_hora: "ej. >=01/08/2026" };
-  const control = entrada(actual, { type: "search", "aria-label": etiqueta, placeholder: pista[columna.tipo] || "contiene…",
-    autocomplete: "off" });
-  let espera = null;
-  control.addEventListener("input", () => { clearTimeout(espera); espera = setTimeout(() => aplicar(control.value.trim()), 300); });
-  return control;
-}
-
-function celdaTabla(columna, fila) {
-  const texto = textoCelda(columna, fila[columna.clave]);
-  const numerica = ["moneda", "numero", "cantidad"].includes(columna.tipo);
-  const clases = [numerica ? "numero" : "", COLUMNAS_A_LA_IZQUIERDA.has(columna.clave) ? "izq" : "",
-    ["fecha", "fecha_hora", "moneda"].includes(columna.tipo) ? "sin-corte" : ""].filter(Boolean).join(" ");
-  const td = el("td", { clase: clases || null });
-  const nombre = tablaEstado.nombre;
-  if (nombre === "expedientes" && columna.clave === "id") {
-    td.append(el("button", { type: "button", clase: "secundario boton-celda", texto, "aria-label": "Abrir el expediente " + texto,
-      onclick: () => irAExpediente(fila.id) }));
-  } else if (columna.clave === "oc" && fila.oc || (nombre === "oc" && columna.clave === "numero")) {
-    const numero = nombre === "oc" ? fila.numero : fila.oc;
-    td.append(el("button", { type: "button", clase: "secundario boton-celda", texto, "aria-label": "Ver la OC " + numero,
-      onclick: () => irAOC(numero) }));
-  } else if (nombre === "expedientes" && columna.clave === "estado" && fila.estado) {
-    td.append(pastillaEstado(fila.estado));
-  } else if (nombre === "entregas" && columna.clave === "estado") {
-    td.append(el("span", { clase: "pastilla pastilla-" + (texto.startsWith("Abierta") ? "aviso" : "exito"), texto }));
-  } else {
-    td.textContent = texto;
-  }
-  return td;
-}
-
-function irAExpediente(id) {
-  expEstado.exp = null;
-  mostrarPantalla("pantalla-expedientes", false);
-  abrirExpediente(id, null);
-}
-
-function irAOC(numero) {
-  ocEstado.ficha = null;
-  mostrarPantalla("pantalla-oc", false);
-  abrirFichaOC(numero);
-}
-
-function pintarCuerpoTabla(conEncabezado) {
-  const contenedor = document.getElementById("tablas-tabla");
-  if (!contenedor) return;
-  const { vista } = tablaEstado;
-  const { visibles, filas } = filasVisibles();
-  const total = tablaEstado.datos.filas.length;
-  document.getElementById("tablas-resumen").textContent = filas.length === total
-    ? total + " filas"
-    : filas.length + " de " + total + " filas (con filtros)";
-
-  let tabla = contenedor.querySelector("table");
-  if (conEncabezado || !tabla) {
-    const encabezados = visibles.map((c) => {
-      const orden = vista.orden && vista.orden.clave === c.clave ? (vista.orden.asc ? "ascending" : "descending") : null;
-      const flecha = orden === "ascending" ? " ▲" : orden === "descending" ? " ▼" : "";
-      return el("th", { scope: "col", "aria-sort": orden || "none", clase: COLUMNAS_A_LA_IZQUIERDA.has(c.clave) ? "izq" : null },
-        el("button", { type: "button", clase: "orden-columna", texto: c.titulo + flecha,
-          "aria-label": "Ordenar por " + c.titulo + (orden === "ascending" ? " (de mayor a menor)" : " (de menor a mayor)"),
-          onclick: () => {
-            const asc = !(vista.orden && vista.orden.clave === c.clave && vista.orden.asc);
-            vista.orden = { clave: c.clave, asc };
-            recordarVista();
-            pintarCuerpoTabla(true);
-          } }));
-    });
-    const filtros = visibles.map((c) => el("td", {}, filtroDeColumna(c)));
-    tabla = el("table", { clase: "tabla-datos" },
-      el("caption", { clase: "solo-lectores", texto: tablaEstado.datos.titulo }),
-      el("thead", {}, el("tr", {}, ...encabezados), el("tr", { clase: "fila-filtros" }, ...filtros)),
-      el("tbody"), el("tfoot"));
-    vaciar(contenedor, el("div", { clase: "tabla-desplazable" }, tabla), el("div", { id: "tablas-mas" }));
-  }
-  const tbody = tabla.querySelector("tbody");
-  vaciar(tbody, ...filas.slice(0, tablaEstado.mostrar).map((fila) => el("tr", {}, ...visibles.map((c) => celdaTabla(c, fila)))));
-  if (!filas.length) {
-    tbody.append(el("tr", {}, el("td", { colspan: String(Math.max(1, visibles.length)), texto: "No hay filas con estos filtros." })));
-  }
-  const conTotales = visibles.some((c) => c.tipo === "moneda");
-  vaciar(tabla.querySelector("tfoot"), conTotales && filas.length
-    ? el("tr", {}, ...visibles.map((c, i) => {
-      if (c.tipo === "moneda") {
-        const suma = filas.reduce((acc, f) => acc + (Number(f[c.clave]) || 0), 0);
-        return el("td", { clase: "numero total", texto: formatoPesos(suma) });
-      }
-      return el("td", { texto: i === 0 ? "Total" : "" });
-    }))
-    : null);
-  const mas = document.getElementById("tablas-mas");
-  vaciar(mas, filas.length > tablaEstado.mostrar
-    ? el("div", { clase: "acciones" },
-      el("p", { clase: "texto-suave", texto: "Se muestran " + tablaEstado.mostrar + " de " + filas.length
-        + " filas. Excel exporta todas las filas filtradas." }),
-      el("button", { type: "button", clase: "secundario", texto: "Mostrar " + Math.min(TABLA_FILAS_POR_TANDA, filas.length - tablaEstado.mostrar) + " más",
-        onclick: () => { tablaEstado.mostrar += TABLA_FILAS_POR_TANDA; pintarCuerpoTabla(); } }))
-    : null);
-}
-
-/** Vista amplia: oculta el menú y el encabezado para que la tabla use toda la pantalla (Esc también sale). */
-function alternarVistaAmplia() {
-  const amplia = document.body.classList.toggle("vista-amplia");
-  const boton = document.getElementById("tablas-amplia");
-  if (boton) {
-    boton.textContent = amplia ? "Salir de la vista amplia" : "Ver más grande";
-    boton.setAttribute("aria-pressed", amplia ? "true" : "false");
-    boton.focus();
-  }
-}
-
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && document.body.classList.contains("vista-amplia") && !document.querySelector("dialog[open]")) alternarVistaAmplia();
-});
-
-function guardarVistaConNombre() {
-  const nombre = (prompt("Nombre para esta vista (columnas, orden y filtros):") || "").trim();
-  if (!nombre) return;
-  const guardadas = vistasGuardadas();
-  guardadas[nombre] = JSON.parse(JSON.stringify(tablaEstado.vista));
-  guardadoLocal("guardadas." + tablaEstado.nombre, guardadas);
-  pintarTablas();
-  mostrarAviso("Vista «" + nombre + "» guardada en esta PC.", "exito");
-}
-
-function borrarVistaGuardada() {
-  const elegida = document.getElementById("tablas-vista").value;
-  const guardadas = vistasGuardadas();
-  const nombre = elegida || (prompt("¿Qué vista borro? (" + Object.keys(guardadas).join(", ") + ")") || "").trim();
-  if (!nombre || !(nombre in guardadas)) return;
-  if (!confirm("¿Borrar la vista «" + nombre + "»?")) return;
-  delete guardadas[nombre];
-  guardadoLocal("guardadas." + tablaEstado.nombre, guardadas);
-  pintarTablas();
-  mostrarAviso("Vista «" + nombre + "» borrada.", "exito");
-}
-
-function describirFiltros() {
-  const { datos, vista } = tablaEstado;
-  const titulos = new Map(datos.columnas.map((c) => [c.clave, c.titulo]));
-  const partes = Object.entries(vista.filtros).map(([clave, filtro]) => (titulos.get(clave) || clave) + " " + filtro);
-  if (vista.buscar) partes.unshift("búsqueda «" + vista.buscar + "»");
-  if (estado.efector !== "Ambos") partes.unshift(estado.efector);
-  return partes.join("; ");
-}
-
-/** Descarga un .xlsx con las columnas visibles y TODAS las filas filtradas, en el orden de la pantalla.
- * Se envía con un formulario (no con fetch) para que el navegador descargue el archivo. */
-function exportarTablaExcel() {
-  const { visibles, filas } = filasVisibles();
-  if (!visibles.length) { mostrarAviso("Elegí al menos una columna para exportar.", "aviso"); return; }
-  const pedido = {
-    nombre: tablaEstado.nombre, titulo: tablaEstado.datos.titulo, filtros: describirFiltros(),
-    columnas: visibles.map((c) => ({ titulo: c.titulo, tipo: c.tipo })),
-    filas: filas.map((fila) => visibles.map((c) => fila[c.clave] ?? null)),
-  };
-  const formulario = el("form", { method: "post", action: "/api/tablas/exportar.xlsx", hidden: true },
-    el("input", { type: "hidden", name: "datos", value: JSON.stringify(pedido) }));
-  document.body.append(formulario);
-  formulario.submit();
-  formulario.remove();
-  mostrarAviso("Exportando " + filas.length + " filas a Excel…", "exito");
-}
 
 // --- Arranque ---------------------------------------------------------------
 
