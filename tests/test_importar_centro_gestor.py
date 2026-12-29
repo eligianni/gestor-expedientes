@@ -111,8 +111,7 @@ class PruebaRenglonesDeOtroCentro(ayudas.CasoConEntorno):
         for efector in ("HBI", "CASPH"):
             importar.importar(self.con, io.BytesIO(reporte), efector, self.parametros, archivo="z.xlsx")
 
-    def test_marca_en_la_ficha_la_lista_y_tablas(self):
-        from gestor import tablas
+    def test_marca_en_la_ficha_y_la_lista(self):
         centralizada = negocio.ficha_oc(self.con, CENTRALIZADA)["renglones"][0]
         self.assertEqual((centralizada["centro"], centralizada["otro_centro"]), ("1000", 1))
         propio = negocio.ficha_oc(self.con, ASCENSORES)["renglones"][0]
@@ -123,8 +122,6 @@ class PruebaRenglonesDeOtroCentro(ayudas.CasoConEntorno):
         lista = {o["numero"]: o for o in negocio.listar_oc(self.con)}
         self.assertEqual(lista[CENTRALIZADA]["renglones_otro_centro"], lista[CENTRALIZADA]["renglones"])
         self.assertEqual(lista[ASCENSORES]["renglones_otro_centro"], 0)
-        filas = {(f["oc"], f["pos"]): f for f in tablas.tabla(self.con, "renglones")["filas"]}
-        self.assertEqual((filas[(CENTRALIZADA, 1)]["centro"], filas[(CENTRALIZADA, 1)]["otro_centro"]), ("1000", 1))
 
     def test_renglon_cargado_a_mano_no_se_marca(self):
         self.assertEqual(negocio.marcar_otro_centro([{"crudo": {}}], {"1900"}),

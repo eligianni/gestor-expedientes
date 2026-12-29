@@ -51,7 +51,6 @@ en `finally`. Textos: `negocio.contexto_textos` → `gestor/textos.py` (puro) �
 | `gestor/controles.py` | `util`, `letras` | leer la base (recibe `ctx` de `armar_contexto`) |
 | `gestor/pdf_texto.py` | stdlib | base, archivos, otros módulos de `gestor` |
 | `gestor/oc_pdf.py`, `gestor/factura_pdf.py` | `util` | base, archivos, `negocio` |
-| `gestor/tablas.py` | `db`, `negocio` (solo lectura), `util`, `xlsx_escritor` | escribir la base, `server` |
 | `gestor/migracion.py` | `db`, `util`, `xlsx`, `negocio` | `server` |
 | `gestor/correo.py` | `config`, `db`, `negocio`, `oc_pdf`, `pdf_texto`, `util` | `server`; escribir en el buzón |
 | `gestor/textos.py`, `gestor/letras.py`, `gestor/util.py` | stdlib, `util`, `letras` | base, archivos, `negocio` |
@@ -78,7 +77,6 @@ en `finally`. Textos: `negocio.contexto_textos` → `gestor/textos.py` (puro) �
 | Gmail «NOTIFICACION OC» | `gestor/correo.py` (IMAP solo lectura) → tabla `correo_adjunto` (bandeja, `negocio.listar_correo_oc`) |
 | Área a cargo de la OC | `negocio.area_de_contactos` + parámetro `areas_responsables` + tabla `oc_area` |
 | Migración del seguimiento en Excel | `gestor/migracion.py` (NUMERACIÓN + solapa HBI 20252026 → expedientes, entregas) |
-| Pantalla Tablas y su Excel | `gestor/tablas.py` (columnas por tabla) + `web/app.js` (filtros, orden, vistas) |
 | Usuarios, contraseñas, sesiones y permisos (modo servidor) | `gestor/auth.py` (`ROLES`, `puede`, `SESIONES`); tablas `usuario` y `acceso` en `db.ESQUEMA_SEGUIMIENTO` |
 | Config del modo servidor | `servidor.json` al lado del config.json (gitignored) vía `config.cargar_servidor` |
 | Identidad de la app | `gestor/__init__.py` → `APP_ID = "gestor-expedientes"`, `__version__ = "0.1.0"` |
@@ -166,7 +164,7 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   servidor=, tls=)`: sin `servidor` es el modo local de siempre (127.0.0.1, sin usuarios; los tests lo usan así). En el
   servidor `Manejador._autorizar` pide la cookie `__Host-gestor_sesion` (sesiones solo en memoria, `auth.SESIONES`) salvo
   `PUBLICAS`; `debe_cambiar_clave` deja solo `auth.RUTAS_DE_SESION`; `auth.puede(rol, metodo, ruta)` (ADMIN todo,
-  CONTABLE todo menos `_SOLO_ADMIN`, CONSULTA solo GET + exportar Tablas); `NO_EN_SERVIDOR` (apagar, cambiar la base) y
+  CONTABLE todo menos `_SOLO_ADMIN`, CONSULTA solo GET); `NO_EN_SERVIDOR` (apagar, cambiar la base) y
   abrir carpeta → rechazados; `verify_request` filtra `redes_permitidas`; `carpetas_permitidas` limita
   `negocio.pdfs_de_carpeta`. Todo POST/PUT pasa `_origen_valido` (Origin = Host; en local solo si viene). Cabeceras de
   seguridad en toda respuesta (`cabeceras_seguridad`, CSP `'self'`: nada de scripts ni estilos en línea en el HTML).
@@ -190,7 +188,6 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
 - ElementTree: comparar `elem is not None`, nunca `if elem:` (DeprecationWarning en ≥ 3.12, error con `-W error::DeprecationWarning`).
 - La carga del PDF de la OC no tiene columna propia: queda como `evento` `IMPORTACION` de la OC con `despues.fuente = "pdf_oc"`
   (`negocio.ultimo_pdf_oc`). Lo aplicado se marca en `campos_manuales`, así la importación del z_compras2 no lo pisa.
-- La exportación de Tablas se envía con un `<form>` POST (no `fetch`) para que el navegador descargue el archivo.
 - Copias de seguridad: una al arrancar (rotan, `backups_a_conservar`) y una por día en `<carpeta_backups>/diarios`
   (`db.backup_diario`, hilo en `app.py` cada 30 min, `backups_diarios_a_conservar`). Restaurar usa solo las de arranque.
 - Importar z_compras2: si el reporte trae la columna «Centro Gestor», entra todo lo imputado al centro gestor del efector
@@ -203,8 +200,8 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
   `vig_desde` (29 a 31 → 1), salvo que se haya editado a mano. La prórroga no se carga en la ficha: sale como otra OC.
 - Renglón de «otro centro»: su centro (de la fila del z_compras2 en `renglon.crudo`) no es un centro propio del efector
   (`efectores.<X>.centros` o, si está vacío, 1900 HBI / 1300 CASPH) ni el de Nivel Central (0010, que se marca como
-  «Centralizada»). Se marca en la ficha, el paso 2, la lista de OC y
-  Tablas (`negocio.marcar_otro_centro`); no cambia controles ni calendario.
+  «Centralizada»). Se marca en la ficha, el paso 2 y la lista de OC
+  (`negocio.marcar_otro_centro`); no cambia controles ni calendario.
 - «Nueva OC» (Órdenes de compra): acepta varios PDF; `POST /api/oc/pdf` lee cada uno sin guardar y la ventana
   `#dialogo-pdf-oc` (`colaPdf` en `app.js`) los recorre «Confirmar datos (i/n)»: OC nueva → formulario, OC existente →
   comparación (`/api/oc/<n>/pdf`), al final un resumen. La comparación desde la ficha o el paso 1 usa la misma ventana. Confirmar y `POST /api/oc/desde-pdf` → `negocio.crear_oc_desde_pdf` (origen MANUAL, todo
@@ -219,10 +216,9 @@ Procedimientos: `.claude/skills/nuevo-texto-generado/SKILL.md` (texto nuevo con 
 - La migración crea expedientes ya tramitados directo en su estado (CERRADO, ENVIADO, PENDIENTE, BORRADOR) con
   `periodo_manual = 1` e historial `MIGRACION`; reconoce lo ya migrado por factura + SAP (o OC + período si no hay
   factura). Las hojas "ENTREGA (n)" con paréntesis son copias y se ignoran.
-- Tablas: todo centrado salvo las columnas de texto largo (proveedor, objeto, descripción…), que llevan `.izq`
-  (`claseColumna` en `app.js` por el título; en Tablas, `COLUMNAS_A_LA_IZQUIERDA`). La lista de OC muestra las marcas
-  (centralizada, comodato, otro centro, manual, excluida) como etiquetas en «Observaciones», no en «Tipo». Tablas tiene
-  «Ver más grande» (`body.vista-amplia`, sin menú ni encabezado; Esc sale) y la tabla de Entregas (`tablas.tabla_entregas`).
+- Columnas: todo centrado salvo las de texto largo (proveedor, objeto, descripción…), que llevan `.izq`
+  (`claseColumna` en `app.js` por el título). La lista de OC muestra las marcas
+  (centralizada, comodato, otro centro, manual, excluida) como etiquetas en «Observaciones», no en «Tipo».
 - OC «Acciones pendientes» (`faltantesOC` en `app.js`): falta el PDF (`negocio.ocs_con_pdf`, `listar_oc.pdf_cargado`) o el
   concepto corto; ambos llevan (*) en la ventana de edición (que también tiene la carga del PDF) y sin ellos «Nuevo
   expediente» de la ficha está deshabilitado. La ficha no muestra GDE del PDF, concepto corto ni día de inicio (solo al editar).
