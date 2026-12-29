@@ -2242,7 +2242,7 @@ def textos_del_expediente(con, id_expediente):
 
 # Datos para caratular en GDE (los mismos para HBI y CASPH); se editan en Configuración (parámetro `caratulacion`).
 CARATULACION = {"codigo_tramite": "PAMI00058", "mail": "contablehbi@pami.org.ar", "numero": "37549700", "oficina": "contable"}
-PARAMETROS_POR_DEFECTO = {"caratulacion": CARATULACION, "areas_responsables": AREAS_RESPONSABLES}
+PARAMETROS_POR_DEFECTO = {"caratulacion": CARATULACION, "areas_responsables": AREAS_RESPONSABLES, "layouts_entrega": []}
 
 
 def datos_caratulacion(parametros):

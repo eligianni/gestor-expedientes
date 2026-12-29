@@ -144,6 +144,43 @@ class PruebaExportes(ayudas.CasoConServidor):
         self.assertTrue(fila[encabezados.index("Entrega")].startswith("HBI "))
         self.assertIsInstance(fila[encabezados.index("Importe")], int)
 
+    def test_entrega_campos_elegidos_y_en_orden(self):
+        con = db.conectar(self.entorno.ruta_base)
+        try:
+            titulo, encabezados, filas, moneda = exportes.exportar(
+                con, "entrega-campos", {"id": str(self.entrega["id"]), "campos": "factura,importe,oc"})
+        finally:
+            con.close()
+        self.assertEqual(encabezados, ["Factura", "Importe", "OC"])
+        self.assertEqual(moneda, ("Importe",))
+        self.assertTrue(filas)
+        self.assertEqual(filas[0][encabezados.index("OC")], OC_EFIA)
+        self.assertIsInstance(filas[0][encabezados.index("Importe")], int)
+        # claves inválidas se ignoran; sin ninguna válida cae al layout por defecto
+        self.assertEqual(exportes.campos_entrega_pedidos("xx,oc,xx,factura"), ["oc", "factura"])
+        self.assertEqual(exportes.campos_entrega_pedidos("nada"), list(exportes.CAMPOS_ENTREGA_DEFECTO))
+        self.assertEqual(self.servidor.get("/api/exportes/entrega-campos.xlsx?id=%d&campos=oc,factura"
+                                           % self.entrega["id"]).estado, 200)
+
+    def test_entrega_layout_catalogo_previa_y_guardar(self):
+        datos = self.servidor.get("/api/entregas/%d/layout?campos=oc,importe" % self.entrega["id"]).json()["datos"]
+        self.assertTrue(any(c["clave"] == "importe" and c["moneda"] for c in datos["catalogo"]))
+        self.assertEqual(datos["vista_previa"]["encabezados"], ["OC", "Importe"])
+        self.assertEqual(datos["layouts"], [])
+        guardar = self.servidor.put("/api/layouts/entrega",
+                                    {"layouts": [{"nombre": "Mía", "campos": ["oc", "factura", "importe"]}]})
+        self.assertEqual(guardar.estado, 200, guardar.cuerpo[:300])
+        relei = self.servidor.get("/api/entregas/%d/layout" % self.entrega["id"]).json()["datos"]
+        self.assertEqual(relei["layouts"], [{"nombre": "Mía", "campos": ["oc", "factura", "importe"]}])
+
+    def test_layouts_invalidos_rechazados(self):
+        self.assertRaises(negocio.ErrorValidacion, exportes.validar_layouts_entrega, [{"nombre": "", "campos": ["oc"]}])
+        self.assertRaises(negocio.ErrorValidacion, exportes.validar_layouts_entrega, [{"nombre": "X", "campos": ["inexistente"]}])
+        self.assertRaises(negocio.ErrorValidacion, exportes.validar_layouts_entrega,
+                          [{"nombre": "A", "campos": ["oc"]}, {"nombre": "a", "campos": ["factura"]}])
+        self.assertEqual(exportes.validar_layouts_entrega([{"nombre": "A", "campos": ["oc", "oc", "x"]}]),
+                         [{"nombre": "A", "campos": ["oc"]}])
+
     def test_exporte_desconocido_404(self):
         resp = self.servidor.get("/api/exportes/inexistente.xlsx")
         self.assertEqual(resp.estado, 404)

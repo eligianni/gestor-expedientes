@@ -373,6 +373,148 @@ def hojas_extra_entrega(con, parametros):
 # Exportes que en Excel llevan más solapas (solo xlsx; CSV e imprimir siguen con la primera).
 HOJAS_EXTRA_XLSX = {"entrega": hojas_extra_entrega}
 
+
+# --- Entrega con columnas a elección (layout tipo SAP) -------------------------
+# Catálogo de columnas disponibles: (clave estable, título, es_monto). El orden acá es el orden por defecto.
+CAMPOS_ENTREGA = (
+    ("oc", "OC", False),
+    ("proveedor_sap", "Proveedor (SAP)", False),
+    ("razon_social", "Razón social", False),
+    ("remitos", "Remitos", False),
+    ("periodo", "Período", False),
+    ("factura", "Factura", False),
+    ("importe", "Importe", True),
+    ("cod_tramite", "Código de trámite (SII)", False),
+    ("ex", "EX", False),
+    ("fecha_envio", "Fecha de envío", False),
+    ("estado", "Estado", False),
+    ("gde_factura", "GDE Factura", False),
+    ("gde_sii", "GDE SII", False),
+    ("gde_oc", "GDE OC", False),
+    ("gde_remitos", "GDE Remitos (RM)", False),
+    ("gde_cv", "GDE CV", False),
+    ("gde_vale_hoja", "GDE Vale/Hoja", False),
+    ("gde_autorizacion", "GDE Autorización", False),
+    ("gde_contabilizacion", "GDE Contabilización", False),
+    ("gde_caratula", "GDE Carátula", False),
+    ("aclaraciones", "Aclaraciones", False),
+    ("bp", "BP", False),
+    ("via_pago", "Vía de pago", False),
+    ("fecha_doc", "Fecha doc.", False),
+    ("fecha_contab", "Fecha contab.", False),
+    ("importe_sap", "Importe SAP", True),
+    ("txt_datos_basicos", "Txt datos básicos", False),
+    ("asignacion", "Asignación/OC", False),
+    ("txt_cabecera", "Txt cabecera", False),
+    ("tipo_doc", "Tipo doc.", False),
+    ("division", "División", False),
+    ("doc_compras", "Doc. compras", False),
+    ("doc_contable", "Doc. contable", False),
+)
+_CAMPOS_ENTREGA_TITULO = {clave: titulo for clave, titulo, _ in CAMPOS_ENTREGA}
+_CAMPOS_ENTREGA_MONEDA = {clave for clave, _, moneda in CAMPOS_ENTREGA if moneda}
+# Columnas del layout «general» por defecto (las que se ven de entrada en el editor).
+CAMPOS_ENTREGA_DEFECTO = ("oc", "proveedor_sap", "razon_social", "remitos", "periodo", "factura", "importe",
+                          "cod_tramite", "ex", "fecha_envio", "estado")
+MAX_LAYOUTS_ENTREGA = 30
+
+
+def catalogo_campos_entrega():
+    """[{clave, titulo, moneda}] para que la interfaz arme el selector de columnas."""
+    return [{"clave": c, "titulo": t, "moneda": m} for c, t, m in CAMPOS_ENTREGA]
+
+
+def _registros_entrega(con, entrega_id):
+    """(entrega, [registro por expediente]) con TODAS las columnas del catálogo, para el export a elección."""
+    entrega = negocio.obtener_entrega(con, entrega_id)
+    sap = {x["id"]: x for x in negocio.tramitacion_entrega(con, entrega["id"])["expedientes"]}
+    envio = util.ddmmaaaa(util.fecha_desde_texto(entrega["fecha_envio"])) if entrega.get("fecha_envio") else ""
+    registros = []
+    for resumen in entrega["expedientes"]:
+        exp = negocio.obtener_expediente(con, resumen["id"])
+        datos = exp["datos"]
+        factura, sii, gde = datos.get("factura") or {}, datos.get("sii") or {}, datos.get("gde") or {}
+        comunes = [r["numero"] for r in datos.get("remitos") or [] if isinstance(r, dict) and not r.get("es_equipo_comodato")]
+        gde_remitos = gde.get("remitos") or {}
+        rm = list(dict.fromkeys(gde_remitos[n] for n in comunes if gde_remitos.get(n)))
+        if gde.get("remito_equipo"):
+            rm.append(gde["remito_equipo"])
+        aclaraciones = gde.get("aclaraciones") or []
+        if isinstance(aclaraciones, str):
+            aclaraciones = [aclaraciones]
+        x = sap.get(resumen["id"], {})
+        f = x.get("factura_sap") or {}
+        tramite = x.get("tramite") or {}
+        oc = exp.get("oc") or ""
+        centavos = factura.get("centavos")
+        centavos = centavos if isinstance(centavos, int) and not isinstance(centavos, bool) else ""
+        registros.append({
+            "oc": oc, "proveedor_sap": exp.get("sap") or "", "razon_social": exp.get("razon_social") or "",
+            "remitos": SEPARADOR_LISTA.join(comunes), "periodo": _periodo_mm_aa(exp.get("periodo")),
+            "factura": negocio.numero_factura_de(exp), "importe": centavos,
+            "cod_tramite": sii.get("cod_tramite") or "", "ex": ex_planilla(gde.get("expediente") or ""),
+            "fecha_envio": envio, "estado": exp["estado"],
+            "gde_factura": gde.get("factura") or "", "gde_sii": gde.get("sii") or "", "gde_oc": gde.get("oc_pdf") or "",
+            "gde_remitos": SEPARADOR_LISTA.join(rm), "gde_cv": gde.get("cv") or "", "gde_vale_hoja": gde.get("vale_hoja") or "",
+            "gde_autorizacion": gde.get("autorizacion") or "", "gde_contabilizacion": gde.get("contabilizacion") or "",
+            "gde_caratula": gde.get("caratula") or "",
+            "aclaraciones": SEPARADOR_LISTA.join(a for a in aclaraciones if isinstance(a, str) and a),
+            "bp": BP_SAP, "via_pago": VIA_DE_PAGO_SAP, "fecha_doc": f.get("fecha_documento", ""),
+            "fecha_contab": f.get("fecha_contabilizacion", ""), "importe_sap": centavos,
+            "txt_datos_basicos": f.get("texto", ""), "asignacion": f.get("asignacion") or ("OC %s" % oc if oc else ""),
+            "txt_cabecera": f.get("txt_cabecera", ""), "tipo_doc": TIPO_DOC_SAP, "division": DIVISION_SAP,
+            "doc_compras": tramite.get("factura_sap_doc") or "", "doc_contable": tramite.get("factura_sap_doc_contable") or "",
+        })
+    return entrega, registros
+
+
+def campos_entrega_pedidos(campos):
+    """Lista de claves válidas del texto `campos` (separadas por coma), sin repetir y en orden; vacío → layout por defecto."""
+    pedidos = []
+    for clave in (campos or "").split(","):
+        clave = clave.strip()
+        if clave in _CAMPOS_ENTREGA_TITULO and clave not in pedidos:
+            pedidos.append(clave)
+    return pedidos or list(CAMPOS_ENTREGA_DEFECTO)
+
+
+def exporte_entrega_campos(con, parametros):
+    """La entrega con solo las columnas elegidas (`campos`), en ese orden (una sola solapa)."""
+    entrega_id = parametros.get("id")
+    if not entrega_id:
+        raise negocio.ErrorValidacion("Indicá la entrega (?id=) para exportarla.")
+    pedidos = campos_entrega_pedidos(parametros.get("campos"))
+    entrega, registros = _registros_entrega(con, entrega_id)
+    encabezados = [_CAMPOS_ENTREGA_TITULO[c] for c in pedidos]
+    filas = [[r.get(c, "") for c in pedidos] for r in registros]
+    moneda = tuple(_CAMPOS_ENTREGA_TITULO[c] for c in pedidos if c in _CAMPOS_ENTREGA_MONEDA)
+    nombre = "Entrega %s %d" % (entrega["efector"], entrega["numero"])
+    titulo = nombre if entrega["nombre"] in ("", "Entrega %d" % entrega["numero"]) else nombre + " — " + entrega["nombre"]
+    return titulo, encabezados, filas, moneda
+
+
+def validar_layouts_entrega(layouts):
+    """Deja la lista de vistas guardadas lista para guardar: [{nombre, campos}] con claves válidas; errores con ErrorValidacion."""
+    if not isinstance(layouts, list):
+        raise negocio.ErrorValidacion("Las vistas guardadas tienen que ser una lista.")
+    if len(layouts) > MAX_LAYOUTS_ENTREGA:
+        raise negocio.ErrorValidacion("No se pueden guardar más de %d vistas." % MAX_LAYOUTS_ENTREGA)
+    limpias, nombres = [], set()
+    for vista in layouts:
+        if not isinstance(vista, dict):
+            raise negocio.ErrorValidacion("Cada vista tiene que tener nombre y columnas.")
+        nombre = (vista.get("nombre") or "").strip()
+        if not nombre:
+            raise negocio.ErrorValidacion("Cada vista guardada necesita un nombre.")
+        if nombre.lower() in nombres:
+            raise negocio.ErrorValidacion("Hay dos vistas con el nombre «%s»." % nombre)
+        nombres.add(nombre.lower())
+        campos = [c for c in (vista.get("campos") or []) if c in _CAMPOS_ENTREGA_TITULO]
+        if not campos:
+            raise negocio.ErrorValidacion("La vista «%s» no tiene columnas válidas." % nombre)
+        limpias.append({"nombre": nombre[:60], "campos": list(dict.fromkeys(campos))})
+    return limpias
+
 def _etiquetas_entrega(con):
     """{id de entrega: «HBI 12» o «HBI 12 — nombre»} para la columna «Entrega»."""
     etiquetas = {}
@@ -450,6 +592,7 @@ EXPORTES = {
     "calendario": exporte_calendario,
     "centralizadas": exporte_centralizadas,
     "expedientes": exporte_expedientes,
+    "entrega-campos": exporte_entrega_campos,
 }
 FORMATOS = ("xlsx", "csv", "html")
 

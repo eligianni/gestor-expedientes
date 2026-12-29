@@ -506,6 +506,24 @@ th.izq .orden-columna { justify-content: flex-start; text-align: left; }
 .datos-oc .dato-mono dd { font-family: Consolas, monospace; font-size: 13px; }
 .dialogo-mediano { width: min(860px, calc(100vw - 32px)); }
 
+/* Editor de columnas del Excel de la entrega (elegir, ordenar, guardar vistas, vista previa) */
+.editor-vistas { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 16px 0; }
+.editor-vistas label { font-weight: 600; }
+.editor-vistas select { min-height: 44px; padding: 8px 10px; border: 1px solid var(--borde-fuerte); border-radius: 7px;
+  background: var(--superficie); min-width: 200px; }
+.editor-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.editor-col { border: 1px solid var(--borde); border-radius: 10px; background: var(--superficie-hundida); padding: 12px; min-width: 0; }
+.editor-col h3 { margin: 0 0 8px; font-size: 13px; }
+.editor-col-cuerpo { display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow: auto; }
+.editor-campo { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px;
+  border: 1px solid var(--borde); border-radius: 7px; background: var(--superficie); }
+.editor-campo-nombre { font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor-previa { max-height: 240px; overflow: auto; border: 1px solid var(--borde); border-radius: 10px; margin-bottom: 8px; }
+.tabla-previa { border-collapse: collapse; width: 100%; font-size: 12px; }
+.tabla-previa th, .tabla-previa td { border: 1px solid var(--borde); padding: 4px 8px; text-align: left; white-space: nowrap; }
+.tabla-previa th { background: var(--superficie-hundida); position: sticky; top: 0; }
+@media (max-width: 720px) { .editor-layout { grid-template-columns: 1fr; } }
+
 /* Ventana de revisión de PDF de OC: barra de avance «Confirmar datos (2/5)» */
 .barra-progreso { height: 6px; margin-top: 12px; border-radius: 999px; background: var(--neutro-fondo); overflow: hidden; }
 .barra-progreso span { display: block; height: 100%; background: var(--primario); transition: width 120ms ease-out; }

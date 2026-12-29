@@ -5188,6 +5188,8 @@ async function abrirEntrega(id) {
       el("div", { clase: "acciones" },
         entrega.expedientes.length ? el("a", { clase: "boton", href: "/api/exportes/entrega.xlsx?id=" + entrega.id, download: "",
           texto: "Descargar Excel (IF y datos para SAP)" }) : null,
+        entrega.expedientes.length ? el("button", { type: "button", clase: "boton-sutil", texto: "Elegir columnas…",
+          onclick: () => abrirDialogoLayoutEntrega(entrega) }) : null,
         abierta && !entrega.expedientes.length ? el("button", { type: "button", clase: "secundario boton-peligro", texto: "Anular entrega",
           onclick: () => anularEntrega(entrega) }) : null,
         puedeDeshacerEnvio(entrega)
@@ -5505,6 +5507,120 @@ function abrirDialogoDeshacerEnvio(entrega) {
   document.body.append(dialogo);
   dialogo.showModal();
   motivo.focus();
+}
+
+/** Editor de columnas del Excel de la entrega (tipo «modificar layout» de SAP): elegir, ordenar, guardar vistas y vista previa. */
+async function abrirDialogoLayoutEntrega(entrega) {
+  limpiarAvisos();
+  const inicial = await api("GET", "/api/entregas/" + entrega.id + "/layout");
+  if (!inicial) return;
+  const catalogo = inicial.catalogo;
+  const titulo = Object.fromEntries(catalogo.map((c) => [c.clave, c.titulo]));
+  const porDefecto = catalogo.slice(0, 11).map((c) => c.clave);
+  const est = { layouts: inicial.layouts || [], seleccion: null };
+  try {
+    const guardada = JSON.parse(localStorage.getItem("layout-entrega") || "null");
+    if (Array.isArray(guardada)) est.seleccion = guardada.filter((c) => titulo[c]);
+  } catch (e) { /* sin localStorage */ }
+  if (!est.seleccion || !est.seleccion.length) est.seleccion = porDefecto.slice();
+
+  const anterior = document.getElementById("dialogo-layout-entrega");
+  if (anterior) anterior.remove();
+  const selectVistas = el("select", { id: "layout-vista", "aria-label": "Vista guardada" });
+  const disponibles = el("div", { clase: "editor-col-cuerpo" });
+  const elegidas = el("div", { clase: "editor-col-cuerpo" });
+  const previa = el("div", { clase: "editor-previa" });
+  const nota = el("p", { clase: "texto-suave", id: "layout-nota" });
+  const bajar = el("a", { clase: "boton", download: "", texto: "Descargar Excel" });
+
+  function pintarVistas() {
+    vaciar(selectVistas, el("option", { value: "", texto: est.layouts.length ? "— Elegí una vista guardada —" : "— No hay vistas guardadas —" }),
+      ...est.layouts.map((v) => el("option", { value: v.nombre, texto: v.nombre })));
+  }
+  function mover(i, delta) {
+    const j = i + delta;
+    if (j < 0 || j >= est.seleccion.length) return;
+    [est.seleccion[i], est.seleccion[j]] = [est.seleccion[j], est.seleccion[i]];
+    refrescar();
+  }
+  function pintarColumnas() {
+    const puestas = est.seleccion;
+    vaciar(disponibles, ...catalogo.filter((c) => !puestas.includes(c.clave)).map((c) =>
+      el("div", { clase: "editor-campo" }, el("span", { clase: "editor-campo-nombre", texto: c.titulo }),
+        el("button", { type: "button", clase: "boton-sutil", texto: "Agregar", "aria-label": "Agregar " + c.titulo,
+          onclick: () => { est.seleccion.push(c.clave); refrescar(); } }))));
+    if (!disponibles.childElementCount) vaciar(disponibles, el("p", { clase: "texto-suave", texto: "Están todas elegidas." }));
+    vaciar(elegidas, ...puestas.map((clave, i) =>
+      el("div", { clase: "editor-campo" }, el("span", { clase: "editor-campo-nombre", texto: (i + 1) + ". " + (titulo[clave] || clave) }),
+        el("div", { clase: "acciones acciones-celda" },
+          el("button", { type: "button", clase: "boton-sutil", texto: "↑", "aria-label": "Subir " + titulo[clave], disabled: i === 0, onclick: () => mover(i, -1) }),
+          el("button", { type: "button", clase: "boton-sutil", texto: "↓", "aria-label": "Bajar " + titulo[clave], disabled: i === puestas.length - 1, onclick: () => mover(i, 1) }),
+          el("button", { type: "button", clase: "boton-sutil boton-sutil-peligro", texto: "Quitar", "aria-label": "Quitar " + titulo[clave],
+            onclick: () => { est.seleccion = est.seleccion.filter((c) => c !== clave); refrescar(); } })))));
+    if (!elegidas.childElementCount) vaciar(elegidas, el("p", { clase: "texto-suave", texto: "Elegí al menos una columna." }));
+  }
+  async function pintarPrevia() {
+    const campos = est.seleccion.join(",");
+    bajar.href = "/api/exportes/entrega-campos.xlsx?id=" + entrega.id + (campos ? "&campos=" + encodeURIComponent(campos) : "");
+    if (!est.seleccion.length) { vaciar(previa, el("p", { clase: "texto-suave", texto: "Sin columnas elegidas." })); return; }
+    const datos = await apiSilenciosa("/api/entregas/" + entrega.id + "/layout?campos=" + encodeURIComponent(campos));
+    if (!datos || !datos.vista_previa) { vaciar(previa); return; }
+    const { encabezados, filas } = datos.vista_previa;
+    vaciar(previa, el("table", { clase: "tabla-previa" },
+      el("thead", {}, el("tr", {}, ...encabezados.map((h) => el("th", { scope: "col", texto: h })))),
+      el("tbody", {}, ...(filas.length ? filas.map((f) => el("tr", {}, ...f.map((v) => el("td", { texto: v }))))
+        : [el("tr", {}, el("td", { colspan: String(encabezados.length), texto: "La entrega no tiene expedientes." }))]))));
+  }
+  function refrescar() {
+    pintarColumnas();
+    try { localStorage.setItem("layout-entrega", JSON.stringify(est.seleccion)); } catch (e) { /* sin localStorage */ }
+    pintarPrevia();
+  }
+
+  selectVistas.addEventListener("change", () => {
+    const v = est.layouts.find((x) => x.nombre === selectVistas.value);
+    if (v) { est.seleccion = v.campos.filter((c) => titulo[c]); nota.textContent = "Vista «" + v.nombre + "» cargada."; refrescar(); }
+  });
+  const guardarVista = el("button", { type: "button", clase: "secundario", texto: "Guardar como vista…" });
+  guardarVista.addEventListener("click", async () => {
+    if (!est.seleccion.length) { avisoEnDialogo(dialogo, "Elegí al menos una columna antes de guardar."); return; }
+    const nombre = (window.prompt("Nombre de la vista:", selectVistas.value || "") || "").trim();
+    if (!nombre) return;
+    const nuevas = [...est.layouts.filter((v) => v.nombre.toLowerCase() !== nombre.toLowerCase()), { nombre, campos: est.seleccion.slice() }];
+    const resp = await api("PUT", "/api/layouts/entrega", { layouts: nuevas });
+    if (!resp) { avisoEnDialogo(dialogo, ultimoError()); return; }
+    est.layouts = resp.layouts; pintarVistas(); selectVistas.value = nombre;
+    nota.textContent = "Vista «" + nombre + "» guardada (la ven las dos PC).";
+  });
+  const borrarVista = el("button", { type: "button", clase: "boton-sutil boton-sutil-peligro", texto: "Borrar vista" });
+  borrarVista.addEventListener("click", async () => {
+    const nombre = selectVistas.value;
+    if (!nombre) { avisoEnDialogo(dialogo, "Elegí primero una vista guardada."); return; }
+    if (!window.confirm("¿Borrar la vista «" + nombre + "»?")) return;
+    const resp = await api("PUT", "/api/layouts/entrega", { layouts: est.layouts.filter((v) => v.nombre !== nombre) });
+    if (!resp) { avisoEnDialogo(dialogo, ultimoError()); return; }
+    est.layouts = resp.layouts; pintarVistas(); nota.textContent = "Vista borrada.";
+  });
+
+  const dialogo = el("dialog", { id: "dialogo-layout-entrega", clase: "dialogo dialogo-ancho", "aria-labelledby": "layout-titulo" },
+    el("div", { clase: "dialogo-encabezado" },
+      el("h2", { id: "layout-titulo", texto: "Columnas del Excel · Entrega " + entrega.efector + " " + entrega.numero }),
+      el("p", { clase: "texto-suave", texto: "Elegí qué columnas querés y en qué orden. Podés guardar la configuración como una vista "
+        + "con nombre (compartida con la otra PC). El botón «Descargar Excel (IF y datos para SAP)» sigue estando para el layout completo." })),
+    el("div", { clase: "editor-vistas" },
+      el("label", { for: "layout-vista", texto: "Vista guardada" }), selectVistas, guardarVista, borrarVista),
+    el("div", { clase: "editor-layout" },
+      el("div", { clase: "editor-col" }, el("h3", { texto: "Columnas disponibles" }), disponibles),
+      el("div", { clase: "editor-col" }, el("h3", { texto: "Columnas elegidas (en orden)" }), elegidas)),
+    nota,
+    el("h3", { texto: "Vista previa" }), previa,
+    el("div", { clase: "acciones dialogo-acciones" }, bajar,
+      el("button", { type: "button", clase: "secundario", texto: "Cerrar", onclick: () => dialogo.close() })));
+  dialogo.addEventListener("close", () => dialogo.remove());
+  document.body.append(dialogo);
+  pintarVistas();
+  refrescar();
+  dialogo.showModal();
 }
 
 async function anularEntrega(entrega) {
