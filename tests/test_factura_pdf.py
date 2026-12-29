@@ -39,6 +39,21 @@ class PruebaLeerFactura(ayudas.CasoConEntorno):
         self.assertEqual((f["cae"], f["vto_cae"], f["cuit_emisor"]), ("86416949757962", "2026-10-19", None))
         self.assertEqual(len(f["avisos"]), 2)
 
+    def test_letra_pegada_al_pv_y_no_toma_el_remito(self):
+        # Formato con la letra pegada al punto de venta («B00007-00012345»), un remito con el mismo formato que la
+        # factura, y la fecha con espacios y año de 2 dígitos. Antes tomaba el número del remito y perdía la fecha.
+        texto = ("B                 FACTURA          N°\n"
+                 "    Cod.   06                      B00007-00012345\n"
+                 "    Fecha:        11     /12     /26\n"
+                 "    CUIT:   30-11111111-7\n"
+                 "    REMITO    00003-00099999        Subtotal        1.234,56\n"
+                 "    C.A.E. N°: 12345678901234\n"
+                 "    TOTAL                           1.234,56\n")
+        f = factura_pdf.leer_factura(texto)
+        self.assertEqual(f["numero"], "00007B00012345")   # el del encabezado, no el remito 00003-00099999
+        self.assertEqual(f["fecha"], "2026-12-11")
+        self.assertEqual((f["letra"], f["centavos"]), ("B", 123456))
+
 
 class PruebaComprobantesApi(ayudas.CasoConServidor):
 

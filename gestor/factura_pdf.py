@@ -12,7 +12,7 @@ from gestor import util
 
 CUIT_INSSJP = "30522763922"
 
-_FECHA = r"(\d{1,2}/\d{1,2}/\d{2,4})"
+_FECHA = r"(\d{1,2}\s*/\s*\d{1,2}\s*/\s*\d{2,4})"
 _IMPORTE = r"(\d{1,3}(?:\.\d{3})+,\d{2}|\d+,\d{2})"
 _LETRA_POR_CODIGO = {"1": "A", "6": "B", "11": "C", "51": "M"}
 _MESES = {"enero": 1, "febrero": 2, "marzo": 3, "abril": 4, "mayo": 5, "junio": 6, "julio": 7, "agosto": 8,
@@ -28,8 +28,8 @@ NOMBRES = {
 
 
 def _fecha(texto):
-    """dd/mm/aa o dd/mm/aaaa → ISO; None si no es una fecha válida."""
-    m = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{2}|\d{4})", texto or "")
+    """dd/mm/aa o dd/mm/aaaa → ISO; None si no es una fecha válida. Tolera espacios alrededor de las barras («11 /12 /26»)."""
+    m = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{2}|\d{4})", re.sub(r"\s+", "", texto or ""))
     if m is None:
         return None
     anio = int(m.group(3))
@@ -55,13 +55,20 @@ def _sin_firmas_gde(texto):
 
 
 def _numero(texto):
-    m = re.search(r"Punto\s+de\s+Venta\s*:?\s*(\d{1,5})\s+Comp\.?\s*N(?:ro|°|º)\.?\s*:?\s*(\d{1,8})", texto, re.IGNORECASE)
-    if m is None:
-        m = re.search(r"(?<![\w-])(\d{4,5})\s*-\s*(\d{8})(?![\w-])", texto)
-    if m is None:
-        return None
     # Tal como figura en la factura (el punto de venta puede tener 4 o 5 dígitos); el número, siempre 8.
-    return m.group(1).zfill(4), m.group(2).zfill(8)
+    m = re.search(r"Punto\s+de\s+Venta\s*:?\s*(\d{1,5})\s+Comp\.?\s*N(?:ro|°|º)\.?\s*:?\s*(\d{1,8})", texto, re.IGNORECASE)
+    if m is not None:
+        return m.group(1).zfill(4), m.group(2).zfill(8)
+    # Encabezado tipo ARCA con la letra pegada al punto de venta: «B00002-00016217».
+    m = re.search(r"\b[ABCM](\d{4,5})\s*-\s*(\d{8})(?![\w-])", texto)
+    if m is not None:
+        return m.group(1).zfill(4), m.group(2).zfill(8)
+    # Genérico «0002-00016217», salteando el renglón del REMITO (no confundir el remito con la factura).
+    for m in re.finditer(r"(?<![\w-])(\d{4,5})\s*-\s*(\d{8})(?![\w-])", texto):
+        if re.search(r"remito", texto[max(0, m.start() - 40):m.start()], re.IGNORECASE):
+            continue
+        return m.group(1).zfill(4), m.group(2).zfill(8)
+    return None
 
 
 def _letra(texto):
