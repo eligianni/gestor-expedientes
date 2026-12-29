@@ -3620,12 +3620,15 @@ async function revisarComprobantes(silencioso, notas) {
     ...(notas || []).map((nota) => el("div", { clase: "mensaje mensaje-aviso" }, el("p", { texto: nota }))));
   const cuenta = (nivel) => revision.resultados.filter((r) => r.nivel === nivel).length;
   const resumen = document.getElementById("comprobantes-resumen");
-  if (!revision.resultados.length) {
+  // El SII sin datos no se controla; avisar que falta (hace falta para caratular) en vez de decir que todo coincide.
+  const siiCargado = sii && Object.entries(sii).some(([k, v]) => k !== "faltantes" && k !== "fecha_ingreso" && v);
+  if (!revision.resultados.length && siiCargado) {
     vaciar(resumen, el("span", { clase: "pastilla pastilla-exito", texto: "Todo coincide con el expediente" }));
   } else {
     const partes = [];
     const enlace = (cantidad, singular, plural, tono) => el("button", { type: "button", clase: "enlace-resumen tono-" + tono,
       texto: cantidad + " " + (cantidad === 1 ? singular : plural), onclick: () => abrirDialogoRevision(revision) });
+    if (!siiCargado) partes.push(el("span", { clase: "pastilla pastilla-aviso", texto: "Falta cargar el SII" }));
     if (cuenta("error")) partes.push(enlace(cuenta("error"), "error", "errores", "error"));
     if (cuenta("salvable")) partes.push(enlace(cuenta("salvable"), "salvable", "salvables", "violeta"));
     if (cuenta("aviso")) partes.push(enlace(cuenta("aviso"), "aviso", "avisos", "aviso"));
