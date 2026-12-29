@@ -941,6 +941,31 @@ def entrega_tramitacion(h, m, cuerpo):
     return 200, _ok(negocio.tramitacion_entrega(h.conexion(), m.group("id")))
 
 
+def entrega_layout_leer(h, m, cuerpo):
+    """Catálogo de columnas, vistas guardadas (compartidas) y, si viene `campos`, una vista previa del export."""
+    con = h.conexion()
+    negocio.obtener_entrega(con, m.group("id"))  # 404 si no existe
+    datos = {"catalogo": exportes.catalogo_campos_entrega(),
+             "layouts": db.leer_parametros(con).get("layouts_entrega") or []}
+    campos = _consulta(h).get("campos")
+    if campos:
+        _, encabezados, filas, moneda = exportes.exportar(con, "entrega-campos", {"id": m.group("id"), "campos": campos})
+        datos["vista_previa"] = {"encabezados": encabezados,
+                                 "filas": exportes.filas_como_texto(encabezados, filas[:12], moneda)}
+    return 200, _ok(datos)
+
+
+def layouts_entrega_guardar(h, m, cuerpo):
+    """Guarda la lista completa de vistas (parámetro compartido `layouts_entrega`)."""
+    con = h.conexion()
+    layouts = exportes.validar_layouts_entrega(leer_json(h, cuerpo).get("layouts"))
+    version = db.versiones_parametros(con).get("layouts_entrega")
+    if version is None:
+        raise ErrorHTTP(404, "no_encontrado", "No existe el parámetro de vistas.")
+    db.guardar_parametro(con, "layouts_entrega", layouts, version)
+    return 200, _ok({"layouts": layouts})
+
+
 def entrega_numeracion_csv(h, m, cuerpo):
     con = h.conexion()
     entrega = negocio.obtener_entrega(con, m.group("id"))
@@ -1291,6 +1316,8 @@ RUTAS = [
     ("POST", re.compile(r"/api/proveedores/(?P<sap>\w+)/contactos"), contacto_crear),
     ("PUT", re.compile(r"/api/contactos/(?P<id>\d+)"), contacto_editar),
     ("GET", re.compile(r"/api/entregas/(?P<id>\d+)/tramitacion"), entrega_tramitacion),
+    ("GET", re.compile(r"/api/entregas/(?P<id>\d+)/layout"), entrega_layout_leer),
+    ("PUT", re.compile(r"/api/layouts/entrega"), layouts_entrega_guardar),
     ("GET", re.compile(r"/api/entregas/(?P<id>\d+)/numeracion\.csv"), entrega_numeracion_csv),
     ("GET", re.compile(r"/api/expedientes/(?P<id>\d+)/autorizacion\.docx"), expediente_autorizacion_docx),
 ]
